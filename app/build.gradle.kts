@@ -27,8 +27,8 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 154
-        versionName = "2.0.2"
+        versionCode = 155
+        versionName = "2.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val gitSha = System.getenv("GITHUB_SHA")?.take(7)?.ifBlank { null } ?: "local"
@@ -71,8 +71,10 @@ android {
         jvmTarget = "17"
     }
 
-    androidResources {
-        noCompress += listOf("onnx", "ort", "model")
+    packaging {
+        jniLibs {
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
+        }
     }
 
     splits {
