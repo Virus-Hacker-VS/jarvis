@@ -34,32 +34,110 @@ jobs:
         with:
           cache-read-only: false
 
+      - name: Install bsdiff for delta updates
+        run: sudo apt-get update && sudo apt-get install -y bsdiff
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --build-cache
 
-      - name: Build Debug APK
+      - name: Build Debug APKs
         run: ./gradlew :app:assembleDebug --build-cache
 
-      - name: Upload Debug APK artifact
+      - name: Prepare ABI APKs and delta patches
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release_assets prev_assets
+          APK_DIR="app/build/outputs/apk/debug"
+
+          cp "$APK_DIR/app-universal-debug.apk" release_assets/app-debug.apk
+          cp "$APK_DIR/app-arm64-v8a-debug.apk" release_assets/jarvis-arm64-v8a.apk
+          cp "$APK_DIR/app-armeabi-v7a-debug.apk" release_assets/jarvis-armeabi-v7a.apk
+
+          UNI_SHA=$(sha256sum release_assets/app-debug.apk | awk '{print $1}')
+          ARM64_SHA=$(sha256sum release_assets/jarvis-arm64-v8a.apk | awk '{print $1}')
+          ARMEABI_SHA=$(sha256sum release_assets/jarvis-armeabi-v7a.apk | awk '{print $1}')
+
+          {
+            echo "Automated build from branch \`${{ github.ref_name }}\`."
+            echo "VersionCode: 154"
+            echo "Commit: ${{ github.sha }}"
+            echo "UniversalSha256: $UNI_SHA"
+            echo "Arm64Sha256: $ARM64_SHA"
+            echo "ArmeabiSha256: $ARMEABI_SHA"
+          } > release_notes.txt
+
+          python3 -c '
+import os, json, subprocess, urllib.request, hashlib
+
+token = os.environ["GH_TOKEN"]
+repo = os.environ["GITHUB_REPOSITORY"]
+headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+try:
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        rel = json.loads(r.read().decode())
+except Exception as e:
+    print("No previous release found:", e)
+    rel = None
+
+if rel:
+    asset_pairs = [
+        ("app-debug.apk", "release_assets/app-debug.apk", "delta-universal.bsdiff"),
+        ("jarvis-arm64-v8a.apk", "release_assets/jarvis-arm64-v8a.apk", "delta-arm64.bsdiff"),
+        ("jarvis-armeabi-v7a.apk", "release_assets/jarvis-armeabi-v7a.apk", "delta-armeabi.bsdiff"),
+    ]
+    by_name = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+    notes_lines = []
+    for prev_name, new_path, patch_name in asset_pairs:
+        url = by_name.get(prev_name)
+        if not url or not os.path.exists(new_path):
+            continue
+        prev_path = os.path.join("prev_assets", prev_name)
+        print(f"Downloading previous {prev_name}...")
+        subprocess.run(["curl", "-fsSL", "-o", prev_path, url], check=True)
+        base_sha = sha256(prev_path)
+        target_sha = sha256(new_path)
+        if base_sha == target_sha:
+            continue
+        patch_path = os.path.join("release_assets", patch_name)
+        subprocess.run(["bsdiff", prev_path, new_path, patch_path], check=True)
+        psize = os.path.getsize(patch_path)
+        print(f"Generated {patch_name}: {psize} bytes")
+        notes_lines.append(f"Patch: base={base_sha} target={target_sha} asset={patch_name} size={psize}")
+    if notes_lines:
+        with open("release_notes.txt", "a") as f:
+            for line in notes_lines:
+                f.write(line + "\n")
+'
+          cat release_notes.txt
+
+      - name: Upload Debug APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Release
+      - name: Publish APK & delta patches to GitHub Release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.1-latest
-          name: JARVIS v2.0.1 (Debug APK)
-          body: |
-            Automated build from branch `${{ github.ref_name }}`.
-            VersionCode: 153
-            Commit: ${{ github.sha }}
-          files: app/build/outputs/apk/debug/*.apk
+          tag_name: v2.0.2-latest
+          name: JARVIS v2.0.2 (Debug APK + Smart Patch)
+          body_path: release_notes.txt
+          files: release_assets/*
           prerelease: false
           make_latest: true

@@ -3644,7 +3644,14 @@ class JarvisConversationService : Service() {
             }
 
             Log.i("JarvisService", "Sherpa-ONNX confirmed wake keyword: '$keyword'")
-            onWakeWordDetected()
+            com.jarvis.assistant.util.CrashLogger.breadcrumb("Wake", "Wake detected: $keyword")
+            serviceScope.launch(Dispatchers.Default) {
+                try {
+                    onWakeWordDetected()
+                } catch (t: Throwable) {
+                    com.jarvis.assistant.util.CrashLogger.recordNonFatal("JarvisService", "onWakeWordDetected failed", t)
+                }
+            }
         }
 
         override fun onError(error: Throwable) {

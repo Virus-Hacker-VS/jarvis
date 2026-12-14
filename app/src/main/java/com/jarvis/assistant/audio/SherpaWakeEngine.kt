@@ -93,9 +93,12 @@ class SherpaWakeEngine(
             audioRecord?.stop()
         } catch (_: Exception) {
         }
-        try {
-            captureThread?.interrupt()
-        } catch (_: Exception) {
+        val t = captureThread
+        if (t != null && Thread.currentThread() !== t) {
+            try {
+                t.interrupt()
+            } catch (_: Exception) {
+            }
         }
         captureThread = null
     }

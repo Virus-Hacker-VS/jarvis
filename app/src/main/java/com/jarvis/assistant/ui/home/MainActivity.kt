@@ -2,6 +2,9 @@ package com.jarvis.assistant.ui.home
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -222,6 +225,7 @@ class MainActivity : AppCompatActivity() {
         setupNavigationDock()
         selectPage(currentPage, animate = false)
         observeViewModel()
+        showLastCrashReportIfAny()
         checkForAppUpdateOnLaunch()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -808,6 +812,31 @@ class MainActivity : AppCompatActivity() {
         viewModel.toggleSession()
     }
 
+    private fun showLastCrashReportIfAny() {
+        lifecycleScope.launch {
+            delay(600L)
+            val pending = com.jarvis.assistant.util.CrashLogger.consumePendingCrashReport(this@MainActivity)
+                ?: return@launch
+            if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+            val (summary, fullReport) = pending
+            runCatching {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("Previous Crash Detected")
+                    .setMessage("JARVIS recorded a crash log so you can see the exact cause:\n\n$summary\n\nSaved to: ${com.jarvis.assistant.util.CrashLogger.getLogDirectoryDisplay(this@MainActivity)}")
+                    .setPositiveButton("Copy Full Log") { _, _ ->
+                        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cb?.setPrimaryClip(ClipData.newPlainText("JARVIS Crash Log", fullReport))
+                        showMessage("Crash log copied to clipboard")
+                    }
+                    .setNeutralButton("View in Updates") { _, _ ->
+                        selectPage(TAB_UPDATES)
+                    }
+                    .setNegativeButton("Dismiss", null)
+                    .show()
+            }
+        }
+    }
+
     private fun checkForAppUpdateOnLaunch() {
         lifecycleScope.launch {
             delay(1800L)
@@ -816,37 +845,43 @@ class MainActivity : AppCompatActivity() {
             if (!info.isUpdateAvailable || isFinishing || isDestroyed) return@launch
             binding.topBellDot.visibility = View.VISIBLE
             if (com.jarvis.assistant.util.AppUpdateManager.isReleaseSkipped(this@MainActivity, info)) return@launch
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || supportFragmentManager.isStateSaved) return@launch
 
-            val sizeText = if (info.apkSizeBytes > 0) {
-                String.format(java.util.Locale.US, " (%.1f MB)", info.apkSizeBytes / (1024.0 * 1024.0))
-            } else ""
+            val dlState = com.jarvis.assistant.util.AppUpdateManager.downloadState.value
+            val payload = com.jarvis.assistant.util.AppUpdateManager.preferredPayload.value
+            val sizeLabel = when {
+                dlState is com.jarvis.assistant.util.UpdateDownloadState.ReadyToInstall -> " (Ready to install)"
+                payload?.isPatch == true && payload.sizeBytes > 0 ->
+                    " (Smart Patch ${com.jarvis.assistant.util.AppUpdateManager.formatMb(payload.sizeBytes)})"
+                payload != null && payload.sizeBytes > 0 ->
+                    " (${com.jarvis.assistant.util.AppUpdateManager.formatMb(payload.sizeBytes)})"
+                info.apkSizeBytes > 0 ->
+                    " (${com.jarvis.assistant.util.AppUpdateManager.formatMb(info.apkSizeBytes)})"
+                else -> ""
+            }
             val shaLine = info.remoteCommitSha.takeIf { it.isNotBlank() }?.let { "\nBuild: $it" }.orEmpty()
 
-            MaterialAlertDialogBuilder(this@MainActivity)
-                .setTitle("New JARVIS Update Available")
-                .setMessage("${info.title}$sizeText$shaLine\n\nNaya update ready hai. Direct app ke andar se download aur install kar sakte ho.")
-                .setPositiveButton("Update Now") { _, _ ->
-                    selectPage(TAB_UPDATES)
-                    showMessage("Downloading JARVIS update…")
-                    lifecycleScope.launch {
-                        val dl = com.jarvis.assistant.util.AppUpdateManager.downloadAndPrepareApk(this@MainActivity, info)
-                        dl.onSuccess { file ->
-                            val launched = com.jarvis.assistant.util.AppUpdateManager.launchApkInstaller(this@MainActivity, file)
-                            if (!launched) {
-                                showMessage("Allow 'Install unknown apps' for JARVIS, then tap Install APK in Updates.")
-                            }
-                        }.onFailure { err ->
-                            showMessage("Update download failed: ${err.message}")
+            runCatching {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("New JARVIS Update Available")
+                    .setMessage("${info.title}$sizeLabel$shaLine\n\nBackground mein app close hone par bhi download resume rahega.")
+                    .setPositiveButton(if (dlState is com.jarvis.assistant.util.UpdateDownloadState.ReadyToInstall) "Install Now" else "Update Now") { _, _ ->
+                        selectPage(TAB_UPDATES)
+                        if (dlState is com.jarvis.assistant.util.UpdateDownloadState.ReadyToInstall) {
+                            com.jarvis.assistant.util.AppUpdateManager.launchApkInstaller(this@MainActivity, dlState.apkFile)
+                        } else {
+                            com.jarvis.assistant.util.AppUpdateManager.startOrResumeUpdate(this@MainActivity, info)
+                            showMessage("Update download started in background…")
                         }
                     }
-                }
-                .setNeutralButton("View Details") { _, _ ->
-                    selectPage(TAB_UPDATES)
-                }
-                .setNegativeButton("Later") { _, _ ->
-                    com.jarvis.assistant.util.AppUpdateManager.markReleaseSkipped(this@MainActivity, info)
-                }
-                .show()
+                    .setNeutralButton("View Details") { _, _ ->
+                        selectPage(TAB_UPDATES)
+                    }
+                    .setNegativeButton("Later") { _, _ ->
+                        com.jarvis.assistant.util.AppUpdateManager.markReleaseSkipped(this@MainActivity, info)
+                    }
+                    .show()
+            }
         }
     }
 

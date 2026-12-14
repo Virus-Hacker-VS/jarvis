@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.util.Log
 import com.jarvis.assistant.data.preferences.AppPreferences
+import com.jarvis.assistant.util.CrashLogger
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
@@ -24,6 +25,7 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -81,6 +83,8 @@ object SherpaOnnxManager {
         private set
 
     private val isInitializing = AtomicBoolean(false)
+    @Volatile private var nativeLoadAttempted = false
+    @Volatile private var nativeLoaded = false
     private val denoiserLock = Any()
     private val speakerLock = Any()
     private val kwsLock = Any()
@@ -90,6 +94,23 @@ object SherpaOnnxManager {
         synchronized(listeners) {
             if (isModelReady) listener()
             else listeners.add(listener)
+        }
+    }
+
+    private fun ensureNativeLoaded(): Boolean {
+        if (nativeLoaded) return true
+        if (nativeLoadAttempted) return false
+        nativeLoadAttempted = true
+        return try {
+            CrashLogger.breadcrumb("Sherpa", "Loading native libs (${android.os.Build.SUPPORTED_ABIS.joinToString()})")
+            runCatching { System.loadLibrary("onnxruntime") }
+            System.loadLibrary("sherpa-onnx-jni")
+            nativeLoaded = true
+            CrashLogger.breadcrumb("Sherpa", "Native libs loaded")
+            true
+        } catch (t: Throwable) {
+            CrashLogger.recordNonFatal(TAG, "Failed to load sherpa-onnx native library", t)
+            false
         }
     }
 
@@ -103,9 +124,14 @@ object SherpaOnnxManager {
 
         scope.launch(Dispatchers.IO) {
             try {
+                // Let MainActivity finish inflating before initializing ONNX sessions
+                delay(350L)
+                if (!ensureNativeLoaded()) return@launch
                 val assets = ctx.assets
                 loadVadAndDenoiser(assets)
                 loadKeywordSpotter(assets)
+                // Stagger loading the 26MB speaker model to prevent cold-start memory spikes
+                delay(650L)
                 loadSpeakerEngine(assets, ctx)
 
                 if (isModelReady) {
@@ -117,7 +143,7 @@ object SherpaOnnxManager {
                     }
                 }
             } catch (t: Throwable) {
-                Log.e(TAG, "Sherpa-ONNX initialization failed", t)
+                CrashLogger.recordNonFatal(TAG, "Sherpa-ONNX initialization failed", t)
             } finally {
                 isInitializing.set(false)
             }
@@ -131,6 +157,7 @@ object SherpaOnnxManager {
         }
         if (offlineDenoiser == null && hasAsset(assets, GTCRN_DENOISER_MODEL)) {
             try {
+                CrashLogger.breadcrumb("Sherpa", "Loading GTCRN denoiser")
                 val denoiserConfig = OfflineSpeechDenoiserConfig(
                     model = OfflineSpeechDenoiserModelConfig(
                         gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = GTCRN_DENOISER_MODEL),
@@ -141,9 +168,10 @@ object SherpaOnnxManager {
                 )
                 offlineDenoiser = OfflineSpeechDenoiser(assetManager = assets, config = denoiserConfig)
                 isDenoiserReady = true
+                CrashLogger.breadcrumb("Sherpa", "GTCRN denoiser ready")
                 Log.i(TAG, "GTCRN speech enhancement model loaded")
             } catch (t: Throwable) {
-                Log.e(TAG, "Failed to load GTCRN speech denoiser", t)
+                CrashLogger.recordNonFatal(TAG, "Failed to load GTCRN speech denoiser", t)
             }
         }
     }
@@ -160,6 +188,7 @@ object SherpaOnnxManager {
             return
         }
         try {
+            CrashLogger.breadcrumb("Sherpa", "Loading KeywordSpotter")
             val kwsConfig = KeywordSpotterConfig(
                 featConfig = FeatureConfig(
                     sampleRate = SAMPLE_RATE,
@@ -176,6 +205,7 @@ object SherpaOnnxManager {
                     numThreads = 2,
                     debug = false,
                     provider = "cpu",
+                    modelType = "zipformer2",
                 ),
                 maxActivePaths = 4,
                 keywordsFile = KWS_KEYWORDS,
@@ -185,9 +215,10 @@ object SherpaOnnxManager {
             )
             keywordSpotter = KeywordSpotter(assetManager = assets, config = kwsConfig)
             isModelReady = true
+            CrashLogger.breadcrumb("Sherpa", "KeywordSpotter ready")
             Log.i(TAG, "Sherpa KeywordSpotter loaded (wake words active)")
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to initialize Sherpa KeywordSpotter", t)
+            CrashLogger.recordNonFatal(TAG, "Failed to initialize Sherpa KeywordSpotter", t)
         }
     }
 
@@ -198,6 +229,7 @@ object SherpaOnnxManager {
             return
         }
         try {
+            CrashLogger.breadcrumb("Sherpa", "Loading SpeakerEmbeddingExtractor")
             val cfg = SpeakerEmbeddingExtractorConfig(
                 model = SPEAKER_MODEL,
                 numThreads = 2,
@@ -211,9 +243,10 @@ object SherpaOnnxManager {
             speakerManager = SpeakerEmbeddingManager(dim)
             isSpeakerModelReady = true
             syncOwnerToSpeakerManager(AppPreferences(context))
+            CrashLogger.breadcrumb("Sherpa", "Speaker model ready (dim=$dim)")
             Log.i(TAG, "Speaker verification/identification loaded (dim=$dim)")
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to load Sherpa SpeakerEmbeddingExtractor", t)
+            CrashLogger.recordNonFatal(TAG, "Failed to load Sherpa SpeakerEmbeddingExtractor", t)
         }
     }
 

@@ -1,5 +1,8 @@
 package com.jarvis.assistant.ui.home
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.LayoutInflater
@@ -13,11 +16,13 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.jarvis.assistant.BuildConfig
 import com.jarvis.assistant.R
 import com.jarvis.assistant.databinding.FragmentUpdatesBinding
 import com.jarvis.assistant.util.AppReleaseInfo
 import com.jarvis.assistant.util.AppUpdateManager
+import com.jarvis.assistant.util.CrashLogger
 import com.jarvis.assistant.util.ThemeManager
 import com.jarvis.assistant.util.UpdateDownloadState
 import kotlinx.coroutines.launch
@@ -36,6 +41,7 @@ class UpdatesFragment : Fragment() {
         val shaSuffix = BuildConfig.GIT_SHA.takeIf { it.isNotBlank() && it != "local" }?.let { " • $it" }.orEmpty()
         binding.tvUpdatesVersion.text = "JARVIS v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$shaSuffix"
         setupUpdateCard()
+        setupCrashLogsCard()
         renderFeatureUpdates()
         return binding.root
     }
@@ -50,8 +56,51 @@ class UpdatesFragment : Fragment() {
             if (dlState is UpdateDownloadState.ReadyToInstall) {
                 launchInstaller(dlState.apkFile)
             } else {
-                startDownloadAndInstall(info)
+                AppUpdateManager.startOrResumeUpdate(requireContext(), info)
             }
+        }
+    }
+
+    private fun setupCrashLogsCard() {
+        refreshCrashCard()
+        binding.btnViewCrashLogs.setOnClickListener {
+            val text = CrashLogger.getLatestCrashText(requireContext())
+            if (text.isNullOrBlank()) {
+                Toast.makeText(
+                    requireContext(),
+                    "No crash log found yet. Logs save to ${CrashLogger.getLogDirectoryDisplay(requireContext())}",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Latest Crash / Runtime Log")
+                .setMessage(text.take(4000))
+                .setPositiveButton("Copy Log") { _, _ ->
+                    val cb = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cb?.setPrimaryClip(ClipData.newPlainText("JARVIS Crash Log", text))
+                    Toast.makeText(requireContext(), "Full log copied to clipboard", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+        binding.btnClearCrashLogs.setOnClickListener {
+            CrashLogger.clearLogs(requireContext())
+            refreshCrashCard()
+            Toast.makeText(requireContext(), "Crash logs cleared", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshCrashCard() {
+        if (_binding == null) return
+        val latest = CrashLogger.getLatestCrashText(requireContext())
+        if (latest.isNullOrBlank()) {
+            binding.tvCrashSummary.text = "No crashes recorded. Logs save to ${CrashLogger.getLogDirectoryDisplay(requireContext())}"
+        } else {
+            val headline = latest.lines().firstOrNull {
+                it.startsWith("Exception:") || it.startsWith("Exit Reason:") || it.startsWith("===")
+            } ?: latest.lines().firstOrNull().orEmpty()
+            binding.tvCrashSummary.text = "Recorded log: $headline"
         }
     }
 
@@ -68,15 +117,6 @@ class UpdatesFragment : Fragment() {
                 binding.tvUpdateBadge.text = "ERROR"
                 binding.tvUpdateTitle.text = "Update check failed"
                 binding.tvUpdateDetails.text = err.message ?: "Network error"
-            }
-        }
-    }
-
-    private fun startDownloadAndInstall(info: AppReleaseInfo) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result = AppUpdateManager.downloadAndPrepareApk(requireContext(), info)
-            result.onSuccess { file ->
-                if (isAdded) launchInstaller(file)
             }
         }
     }
@@ -105,6 +145,11 @@ class UpdatesFragment : Fragment() {
                         renderDownloadState(dl)
                     }
                 }
+                launch {
+                    AppUpdateManager.preferredPayload.collect {
+                        renderUpdateRelease(AppUpdateManager.latestRelease.value)
+                    }
+                }
             }
         }
     }
@@ -118,22 +163,39 @@ class UpdatesFragment : Fragment() {
             binding.btnInstallUpdate.visibility = View.GONE
             return
         }
-        val sizeMb = if (info.apkSizeBytes > 0) String.format(java.util.Locale.US, "%.1f MB", info.apkSizeBytes / (1024.0 * 1024.0)) else ""
+        val payload = AppUpdateManager.preferredPayload.value
+        val dlSizeMb = payload?.let { AppUpdateManager.formatMb(it.sizeBytes) }.orEmpty()
+            .ifBlank { AppUpdateManager.formatMb(info.apkSizeBytes) }
+
         if (info.isUpdateAvailable) {
-            binding.tvUpdateBadge.text = "AVAILABLE"
+            binding.tvUpdateBadge.text = if (payload?.isPatch == true) "PATCH" else "AVAILABLE"
             binding.tvUpdateBadge.setBackgroundResource(R.drawable.bg_jarvis_status_badge_green)
             binding.tvUpdateTitle.text = "Update Available: ${info.title}"
             val shaPart = info.remoteCommitSha.takeIf { it.isNotBlank() }?.let { "Commit $it" }.orEmpty()
-            binding.tvUpdateDetails.text = listOf(shaPart, sizeMb, info.notes.lines().firstOrNull().orEmpty())
+            val modeLabel = if (payload?.isPatch == true && dlSizeMb.isNotBlank()) {
+                "Smart Delta ($dlSizeMb)"
+            } else {
+                dlSizeMb
+            }
+            binding.tvUpdateDetails.text = listOf(shaPart, modeLabel, info.notes.lines().firstOrNull().orEmpty())
                 .filter { it.isNotBlank() }
                 .joinToString(" • ")
-            binding.btnInstallUpdate.visibility = View.VISIBLE
-            binding.btnInstallUpdate.text = "Update Now"
+
+            val dl = AppUpdateManager.downloadState.value
+            if (dl is UpdateDownloadState.Idle || dl is UpdateDownloadState.Failed) {
+                binding.btnInstallUpdate.visibility = View.VISIBLE
+                binding.btnInstallUpdate.isEnabled = true
+                binding.btnInstallUpdate.text = if (payload?.isPatch == true) {
+                    "Update ($dlSizeMb)"
+                } else {
+                    "Update Now"
+                }
+            }
         } else {
             binding.tvUpdateBadge.text = "LATEST"
             binding.tvUpdateBadge.setBackgroundResource(R.drawable.bg_jarvis_status_badge)
             binding.tvUpdateTitle.text = "JARVIS is up to date"
-            binding.tvUpdateDetails.text = "Latest release: ${info.tagName} ${if (sizeMb.isNotBlank()) "($sizeMb)" else ""}"
+            binding.tvUpdateDetails.text = "Latest release: ${info.tagName} ${if (dlSizeMb.isNotBlank()) "($dlSizeMb)" else ""}"
             binding.btnInstallUpdate.visibility = View.GONE
         }
     }
@@ -147,23 +209,34 @@ class UpdatesFragment : Fragment() {
             }
             is UpdateDownloadState.Downloading -> {
                 binding.progressUpdateDownload.visibility = View.VISIBLE
+                binding.progressUpdateDownload.isIndeterminate = false
                 binding.progressUpdateDownload.progress = dl.percent
                 binding.tvUpdateBadge.text = "${dl.percent}%"
                 binding.btnInstallUpdate.visibility = View.VISIBLE
                 binding.btnInstallUpdate.isEnabled = false
-                binding.btnInstallUpdate.text = "Downloading ${dl.percent}%…"
+                val tag = if (dl.isDeltaPatch) "Downloading Patch" else "Downloading"
+                binding.btnInstallUpdate.text = "$tag ${dl.percent}%…"
+            }
+            is UpdateDownloadState.ApplyingPatch -> {
+                binding.progressUpdateDownload.visibility = View.VISIBLE
+                binding.progressUpdateDownload.isIndeterminate = true
+                binding.tvUpdateBadge.text = "PATCHING"
+                binding.btnInstallUpdate.visibility = View.VISIBLE
+                binding.btnInstallUpdate.isEnabled = false
+                binding.btnInstallUpdate.text = "Preparing APK…"
             }
             is UpdateDownloadState.ReadyToInstall -> {
                 binding.progressUpdateDownload.visibility = View.GONE
                 binding.tvUpdateBadge.text = "READY"
                 binding.btnInstallUpdate.visibility = View.VISIBLE
                 binding.btnInstallUpdate.isEnabled = true
-                binding.btnInstallUpdate.text = "Install APK"
+                binding.btnInstallUpdate.text = "Install Update"
             }
             is UpdateDownloadState.Failed -> {
                 binding.progressUpdateDownload.visibility = View.GONE
                 binding.tvUpdateBadge.text = "FAILED"
                 binding.tvUpdateDetails.text = dl.message
+                binding.btnInstallUpdate.visibility = View.VISIBLE
                 binding.btnInstallUpdate.isEnabled = true
                 binding.btnInstallUpdate.text = "Retry Update"
             }
@@ -174,13 +247,12 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Updater & Logs", "Background Delta Updates + Crash Logger", "Smart BSDIFF40 delta patches, persistent DownloadManager resume across app closes, and automatic crash/native-exit log capture."),
             FeatureNotice("Auto-Reply", "Real Natural AI Replies", "Reads full notification threads and prepares natural human replies in the sender's language instead of hardcoded templates."),
             FeatureNotice("Voice Engine", "Sherpa-ONNX Offline Audio Stack", "Vosk replaced with bundled Sherpa-ONNX: Keyword Spotting, Silero VAD, GTCRN noise suppression, and Speaker Verification/Identification."),
             FeatureNotice("Launcher", "HUD Themes & App Drawer", "Crimson Cyber HUD and Royal Gold Tech HUD themes with animated arc-reactor core, customizable radial slots, and Pinned & Recent apps."),
-            FeatureNotice("Updater", "Direct GitHub Releases Update", "Automatic update notification on startup and one-tap APK download & install directly inside this screen."),
             FeatureNotice("Home", "Real weather, date and battery", "Status cards show live weather, date and actual battery state."),
-            FeatureNotice("Yaadein", "Saved memories with backup & restore", "Backup and restore saved memories and chat history to JSON."),
-            FeatureNotice("Scanner", "Opt-in screen & camera vision", "Live CameraX and opt-in screen sharing feed.")
+            FeatureNotice("Yaadein", "Saved memories with backup & restore", "Backup and restore saved memories and chat history to JSON.")
         )
         val list = binding.updatesList
         list.removeAllViews()
@@ -189,27 +261,28 @@ class UpdatesFragment : Fragment() {
                 orientation = LinearLayout.VERTICAL
                 background = ContextCompat.getDrawable(requireContext(), R.drawable.bg_ref_card)
                 setPadding(dp(18), dp(16), dp(18), dp(16))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(10)
-                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
             }
             card.addView(TextView(requireContext()).apply {
                 text = feature.feature.uppercase()
                 textSize = 10f
-                letterSpacing = 0.10f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                letterSpacing = 0.1f
                 setTextColor(themeColor(R.attr.themeAccent))
+                setTypeface(null, android.graphics.Typeface.BOLD)
             })
             card.addView(TextView(requireContext()).apply {
                 text = feature.title
-                textSize = 16f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                textSize = 15.5f
                 setTextColor(themeColor(R.attr.themeTextPrimary))
-                setPadding(0, dp(7), 0, dp(5))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(5), 0, dp(4))
             })
             card.addView(TextView(requireContext()).apply {
                 text = feature.details
-                textSize = 13f
+                textSize = 12.5f
                 setTextColor(themeColor(R.attr.themeTextMuted))
                 setLineSpacing(dp(3).toFloat(), 1f)
             })
@@ -229,15 +302,15 @@ class UpdatesFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         ThemeManager.applyDynamicBackground(binding.root)
         observeUpdateState()
-        if (AppUpdateManager.latestRelease.value == null) {
-            triggerUpdateCheck()
-        }
+        AppUpdateManager.syncPendingDownload(requireContext())
     }
 
     override fun onResume() {
         super.onResume()
         if (_binding != null) {
             ThemeManager.applyDynamicBackground(binding.root)
+            AppUpdateManager.syncPendingDownload(requireContext())
+            refreshCrashCard()
         }
     }
 
@@ -247,6 +320,8 @@ class UpdatesFragment : Fragment() {
             binding.root.visibility = View.VISIBLE
             ThemeManager.applyDynamicBackground(binding.root)
             binding.updatesScroll.scrollTo(0, 0)
+            AppUpdateManager.syncPendingDownload(requireContext())
+            refreshCrashCard()
             if (AppUpdateManager.latestRelease.value == null) {
                 triggerUpdateCheck()
             }

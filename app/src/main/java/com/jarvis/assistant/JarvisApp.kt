@@ -3,6 +3,7 @@ package com.jarvis.assistant
 import android.app.Application
 import com.jarvis.assistant.security.SecurityManager
 import com.jarvis.assistant.audio.SherpaOnnxManager
+import com.jarvis.assistant.util.CrashLogger
 import com.jarvis.assistant.automation.command.CommandExecutor
 import com.jarvis.assistant.automation.contacts.ContactResolver
 import com.jarvis.assistant.automation.phone.PhoneControlManager
@@ -60,8 +61,12 @@ class JarvisApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLogger.install(this)
         SecurityManager.verify(this)
         instance = this
+        appScope.launch(Dispatchers.IO) {
+            CrashLogger.inspectPreviousProcessExit(this@JarvisApp)
+        }
         preferences = AppPreferences(this)
         chatRepository = ChatRepository(preferences)
 
@@ -85,7 +90,7 @@ class JarvisApp : Application() {
             memoryManager = memoryManager
         )
 
-        SherpaOnnxManager.init(this, CoroutineScope(Dispatchers.Default))
+        SherpaOnnxManager.init(this, appScope)
 
         // Root + Shizuku privilege detection (real-time, non-blocking)
         com.jarvis.assistant.privilege.PrivilegeManager.init(this)
