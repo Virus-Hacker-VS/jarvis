@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -46,3 +49,14 @@ jobs:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.9.5-latest
+          name: JARVIS v1.9.5 (Debug APK)
+          body: Automated build from `${{ github.sha }}` on branch `${{ github.ref_name }}`.
+          files: app/build/outputs/apk/debug/*.apk
+          prerelease: false
+          make_latest: true
