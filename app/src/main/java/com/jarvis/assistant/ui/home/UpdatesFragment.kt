@@ -174,6 +174,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Auto-Reply", "Real Natural AI Replies", "Reads full notification threads and prepares natural human replies in the sender's language instead of hardcoded templates."),
             FeatureNotice("Voice Engine", "Sherpa-ONNX Offline Audio Stack", "Vosk replaced with bundled Sherpa-ONNX: Keyword Spotting, Silero VAD, GTCRN noise suppression, and Speaker Verification/Identification."),
             FeatureNotice("Launcher", "HUD Themes & App Drawer", "Crimson Cyber HUD and Royal Gold Tech HUD themes with animated arc-reactor core, customizable radial slots, and Pinned & Recent apps."),
             FeatureNotice("Updater", "Direct GitHub Releases Update", "Automatic update notification on startup and one-tap APK download & install directly inside this screen."),

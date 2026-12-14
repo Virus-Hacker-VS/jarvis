@@ -54,11 +54,11 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0-latest
-          name: JARVIS v2.0.0 (Debug APK)
+          tag_name: v2.0.1-latest
+          name: JARVIS v2.0.1 (Debug APK)
           body: |
             Automated build from branch `${{ github.ref_name }}`.
-            VersionCode: 152
+            VersionCode: 153
             Commit: ${{ github.sha }}
           files: app/build/outputs/apk/debug/*.apk
           prerelease: false
