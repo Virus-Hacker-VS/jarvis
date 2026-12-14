@@ -50,26 +50,25 @@ class BsdiffPatcherUnitTest {
         val outFile = File(tempFolder.root, "out.bin")
 
         // Op 1: add 7 bytes from old[0..7] ("HEADER-") with zero diff -> copy 7
-        //       extra 11 bytes ("9999-INSERT")
+        //       extra 13 bytes ("9999-INSERTED")
         //       seek +4 (skip "1234" in old) -> oldPos = 11 ("-")
-        // Op 2: add 44 bytes from old[11..55] ("-UNCHANGED-BLOCK-ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        // Op 2: add 43 bytes from old[11..54] ("-UNCHANGED-BLOCK-ABCDEFGHIJKLMNOPQRSTUVWXYZ")
         //       extra 5 bytes ("-TAIL")
         val ctrlStream = ByteArrayOutputStream().apply {
             write(encodeOfft(7L))
-            write(encodeOfft(11L))
+            write(encodeOfft(13L))
             write(encodeOfft(4L))
 
-            write(encodeOfft(44L))
+            write(encodeOfft(43L))
             write(encodeOfft(5L))
             write(encodeOfft(0L))
         }.toByteArray()
 
         val diffStream = ByteArrayOutputStream().apply {
-            for (i in 0 until 7) write(0)
-            for (i in 0 until 44) write(0)
+            for (i in 0 until 7 + 43) write(0)
         }.toByteArray()
 
-        val extraStream = ("9999-INSERT" + "-TAIL").toByteArray()
+        val extraStream = ("9999-INSERTED" + "-TAIL").toByteArray()
 
         val ctrlBz2 = bzip2(ctrlStream)
         val diffBz2 = bzip2(diffStream)
