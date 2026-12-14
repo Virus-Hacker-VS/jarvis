@@ -42,6 +42,8 @@ class ThemeSelectionBottomSheet : BottomSheetDialogFragment() {
         binding.cardThemeDark.setOnClickListener { selectTheme("dark", "Dark") }
         binding.cardThemeRed.setOnClickListener { selectTheme("red", "Red") }
         binding.cardThemeSunset.setOnClickListener { selectTheme("sunset", "Sunset") }
+        binding.cardThemeHudRed.setOnClickListener { selectTheme("hud_red", "Crimson Cyber HUD") }
+        binding.cardThemeHudGold.setOnClickListener { selectTheme("hud_gold", "Royal Gold Tech HUD") }
 
         binding.btnApplyCustom.setOnClickListener {
             val hex = binding.etCustomHex.text.toString().trim()
@@ -104,6 +106,8 @@ class ThemeSelectionBottomSheet : BottomSheetDialogFragment() {
         binding.ivCheckDark.visibility = if (activeTheme == "dark") View.VISIBLE else View.GONE
         binding.ivCheckRed.visibility = if (activeTheme == "red") View.VISIBLE else View.GONE
         binding.ivCheckSunset.visibility = if (activeTheme == "sunset") View.VISIBLE else View.GONE
+        binding.ivCheckHudRed.visibility = if (activeTheme == "hud_red") View.VISIBLE else View.GONE
+        binding.ivCheckHudGold.visibility = if (activeTheme == "hud_gold") View.VISIBLE else View.GONE
         binding.ivCheckCustom.visibility = if (activeTheme == "custom") View.VISIBLE else View.GONE
     }
 

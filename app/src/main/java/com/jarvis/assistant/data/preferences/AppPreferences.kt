@@ -77,6 +77,9 @@ class AppPreferences(context: Context) {
         private const val KEY_APP_THEME = "key_app_theme"
         private const val KEY_CUSTOM_THEME_COLOR = "key_custom_theme_color"
         private const val KEY_CUSTOM_ENDPOINT = "key_custom_endpoint"
+        private const val KEY_PINNED_APPS = "key_pinned_apps"
+        private const val KEY_RECENT_APPS = "key_recent_apps"
+        private const val KEY_HUD_SLOTS = "key_hud_slots"
     }
 
     var isOwnerVoiceEnabled: Boolean
@@ -270,11 +273,60 @@ class AppPreferences(context: Context) {
                 "dark", "midnight_onyx", "cyberpunk_neon", "emerald_obsidian" -> "dark"
                 "red" -> "red"
                 "sunset", "rose_gold" -> "sunset"
+                "hud_red" -> "hud_red"
+                "hud_gold" -> "hud_gold"
                 "custom" -> "custom"
                 else -> "light"
             }
         }
         set(value) = prefs.edit().putString(KEY_APP_THEME, value).apply()
+
+    var pinnedApps: Set<String>
+        get() = prefs.getStringSet(KEY_PINNED_APPS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_PINNED_APPS, value.toSet()).apply()
+
+    fun togglePinnedApp(packageName: String): Boolean {
+        val current = pinnedApps.toMutableSet()
+        val nowPinned = if (packageName in current) {
+            current.remove(packageName)
+            false
+        } else {
+            current.add(packageName)
+            true
+        }
+        pinnedApps = current
+        return nowPinned
+    }
+
+    fun getRecentApps(limit: Int = 8): List<String> {
+        val raw = prefs.getString(KEY_RECENT_APPS, null) ?: return emptyList()
+        return raw.split('|').filter { it.isNotBlank() }.take(limit)
+    }
+
+    fun recordAppLaunch(packageName: String) {
+        if (packageName.isBlank()) return
+        val updated = (listOf(packageName) + getRecentApps(24).filter { it != packageName }).take(12)
+        prefs.edit().putString(KEY_RECENT_APPS, updated.joinToString("|")).apply()
+    }
+
+    fun getHudSlotPackage(slotIndex: Int): String? {
+        val json = prefs.getString(KEY_HUD_SLOTS, null) ?: return null
+        return try {
+            org.json.JSONObject(json).optString(slotIndex.toString(), "").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun setHudSlotPackage(slotIndex: Int, packageName: String?) {
+        val obj = try {
+            org.json.JSONObject(prefs.getString(KEY_HUD_SLOTS, null) ?: "{}")
+        } catch (_: Exception) {
+            org.json.JSONObject()
+        }
+        if (packageName.isNullOrBlank()) obj.remove(slotIndex.toString()) else obj.put(slotIndex.toString(), packageName)
+        prefs.edit().putString(KEY_HUD_SLOTS, obj.toString()).apply()
+    }
 
     var customThemeColor: String
         get() = prefs.getString(KEY_CUSTOM_THEME_COLOR, "#FFFFFF") ?: "#FFFFFF"

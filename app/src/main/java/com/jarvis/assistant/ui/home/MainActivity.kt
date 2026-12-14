@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -47,11 +46,9 @@ import com.jarvis.assistant.ui.settings.PrivacyShieldActivity
 import com.jarvis.assistant.ui.settings.SettingsFragment
 import com.jarvis.assistant.ui.terminal.TerminalActivity
 import com.jarvis.assistant.util.PermissionHelper
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
@@ -71,15 +68,6 @@ class MainActivity : AppCompatActivity() {
     private var currentPage = TAB_HOME
     private var lastDockPage = TAB_HOME
     private var isDrawerOpen = false
-
-    private data class InstalledApp(
-        val label: String,
-        val packageName: String,
-        val icon: Drawable
-    )
-
-    private var installedApps: List<InstalledApp>? = null
-    private var appsLoading = false
 
     private val homeFragment by lazy { HomeFragment() }
     private val scanFragment by lazy { ScanFragment() }
@@ -245,13 +233,24 @@ class MainActivity : AppCompatActivity() {
                         // Never close the home screen when JARVIS is the user's launcher.
                     }
                     else -> {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
-                        isEnabled = true
+                        // Move UI cleanly to the background without tearing down the service or task.
+                        moveTaskToBack(true)
                     }
                 }
             }
         })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasCategory(Intent.CATEGORY_HOME) || intent.action == Intent.ACTION_MAIN) {
+            if (isDrawerOpen) closeDrawer()
+            hideKeyboard()
+            if (currentPage != TAB_HOME) {
+                selectPage(TAB_HOME)
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -297,9 +296,15 @@ class MainActivity : AppCompatActivity() {
         updateBellDot()
     }
 
-    private fun openAppDrawer() {
+    fun openAppDrawer(initialQuery: String? = null) {
         try {
-            startActivity(Intent(this, com.jarvis.assistant.ui.apps.AppDrawerActivity::class.java))
+            val intent = Intent(this, com.jarvis.assistant.ui.apps.AppDrawerActivity::class.java)
+            if (!initialQuery.isNullOrBlank()) {
+                intent.putExtra(com.jarvis.assistant.ui.apps.AppDrawerActivity.EXTRA_INITIAL_QUERY, initialQuery)
+            }
+            startActivity(intent)
+            @Suppress("DEPRECATION")
+            overridePendingTransition(R.anim.slide_up_in, R.anim.fade_out_fast)
         } catch (t: Throwable) {
             showMessage("App drawer open nahi hua: ${t.message}")
         }
@@ -579,141 +584,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 container.addView(row)
             }
-        }
-        appendInstalledApps(container, primary, muted, accent)
-    }
-
-    private fun appendInstalledApps(
-        container: LinearLayout,
-        primary: Int,
-        muted: Int,
-        accent: Int
-    ) {
-        val label = TextView(this).apply {
-            text = "APPS"
-            setTextColor(muted)
-            textSize = 11f
-            letterSpacing = 0.12f
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-            setPadding(dp(10), dp(16), 0, dp(8))
-        }
-        container.addView(label)
-
-        val apps = installedApps
-        if (apps == null) {
-            val loading = TextView(this).apply {
-                text = "Loading installed apps…"
-                setTextColor(muted)
-                textSize = 13f
-                setPadding(dp(12), dp(10), 0, dp(10))
-            }
-            container.addView(loading)
-            loadInstalledApps()
-            return
-        }
-
-        val count = TextView(this).apply {
-            text = "${apps.size} apps • long-press for app info"
-            setTextColor(muted)
-            textSize = 11f
-            setPadding(dp(12), 0, 0, dp(6))
-        }
-        container.addView(count)
-
-        apps.forEach { app ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_ref_drawer_item)
-                isClickable = true
-                isFocusable = true
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(52)
-                ).apply { bottomMargin = dp(6) }
-            }
-            row.addView(ImageView(this).apply {
-                setImageDrawable(app.icon)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-            })
-            row.addView(TextView(this).apply {
-                text = app.label
-                setTextColor(primary)
-                textSize = 15f
-                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-                setPadding(dp(14), 0, 0, 0)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.setOnClickListener {
-                closeDrawer()
-                row.postDelayed({
-                    val launch = packageManager.getLaunchIntentForPackage(app.packageName)
-                    if (launch == null) {
-                        Toast.makeText(
-                            this,
-                            "${app.label} launch nahi ho paya.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        try {
-                            startActivity(launch)
-                        } catch (t: Throwable) {
-                            Toast.makeText(
-                                this,
-                                "${app.label} launch failed: ${t.message}",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }, 190L)
-            }
-            row.setOnLongClickListener {
-                try {
-                    startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = android.net.Uri.parse("package:${app.packageName}")
-                        }
-                    )
-                } catch (_: Throwable) {
-                }
-                closeDrawer()
-                true
-            }
-            container.addView(row)
-        }
-    }
-
-    private fun loadInstalledApps() {
-        if (appsLoading || installedApps != null) return
-        appsLoading = true
-        lifecycleScope.launch {
-            val apps = withContext(Dispatchers.IO) {
-                try {
-                    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    val resolved = packageManager.queryIntentActivities(intent, 0)
-                    val seen = mutableSetOf<String>()
-                    resolved.mapNotNull { info ->
-                        val pkg = info.activityInfo.packageName
-                        if (pkg == packageName || !seen.add(pkg)) return@mapNotNull null
-                        try {
-                            InstalledApp(
-                                label = info.loadLabel(packageManager).toString(),
-                                packageName = pkg,
-                                icon = info.loadIcon(packageManager)
-                            )
-                        } catch (_: Throwable) {
-                            null
-                        }
-                    }.sortedBy { it.label.lowercase() }
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-            }
-            installedApps = apps
-            appsLoading = false
-            if (isDrawerOpen) buildDrawerMenu()
         }
     }
 

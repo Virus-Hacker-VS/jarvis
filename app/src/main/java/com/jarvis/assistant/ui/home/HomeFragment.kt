@@ -54,6 +54,9 @@ class HomeFragment : Fragment() {
     private var taskFallbackPanel: android.widget.LinearLayout? = null
     private var taskFallbackText: android.widget.TextView? = null
     private var batteryRegistered = false
+    private var hudController: HudLauncherController? = null
+    private var lastHudActive = false
+    private var lastHudStatusLabel = "TAP TO START"
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -86,10 +89,11 @@ class HomeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
+        hudController = HudLauncherController(this, binding.hudLauncher).also { it.setup() }
         createTaskFallbackPanel()
         setupOrbWebView()
         setupActions()
+        applyActiveHomeMode()
         updateGreeting()
         updateDateCard()
         observeViewModel()
@@ -127,20 +131,24 @@ class HomeFragment : Fragment() {
         }
 
         binding.cardWeather.setOnClickListener {
-            if (!PermissionHelper.hasLocationPermission(requireContext())) {
-                locationPermissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                )
-            } else {
-                fetchLiveWeather()
-            }
+            onWeatherCardClicked()
         }
 
         binding.cardDate.setOnClickListener { openTodayInCalendar() }
         binding.cardBattery.setOnClickListener { openBatteryUsage() }
+    }
+
+    internal fun onWeatherCardClicked() {
+        if (!PermissionHelper.hasLocationPermission(requireContext())) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else {
+            fetchLiveWeather()
+        }
     }
 
     private fun sendHomeInput() {
@@ -230,8 +238,8 @@ class HomeFragment : Fragment() {
                 webView.evaluateJavascript("window.JarvisOrb && window.JarvisOrb.setBackground('$customHex');", null)
             } else {
                 val mapped = when (themeKey) {
-                    "dark" -> "dark"
-                    "red" -> "red"
+                    "dark", "hud_gold" -> "dark"
+                    "red", "hud_red" -> "red"
                     "sunset" -> "sunset"
                     else -> "light"
                 }
@@ -256,6 +264,7 @@ class HomeFragment : Fragment() {
         activity?.runOnUiThread {
             _binding?.tvOrbName?.text = displayName
         }
+        hudController?.updateStatus(lastHudStatusLabel, lastHudActive, personaKey)
         if (!isPageLoaded) return
         activity?.runOnUiThread {
             _binding?.orbWebView?.evaluateJavascript(
@@ -266,7 +275,8 @@ class HomeFragment : Fragment() {
     }
 
     private fun pushExternalAudio(amp: Float, bass: Float, high: Float) {
-        if (!isPageLoaded) return
+        hudController?.updateAudio(amp)
+        if (!isPageLoaded || isHudThemeActive()) return
         val now = System.currentTimeMillis()
         if (now - lastAudioPushTime < 16L) return
         lastAudioPushTime = now
@@ -307,9 +317,7 @@ class HomeFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         if (_binding == null) return
-        com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
-        binding.orbWebView.onResume()
-        binding.orbWebView.resumeTimers()
+        applyActiveHomeMode()
         renderTaskFallback(com.jarvis.assistant.automation.agent.AgentTaskEngine.taskState.value)
         setOrbTheme(preferences.appTheme, preferences.customThemeColor)
         setOrbPersona(preferences.personality)
@@ -320,6 +328,7 @@ class HomeFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
+        hudController?.stopClock()
         if (_binding != null) {
             binding.orbWebView.onPause()
             binding.orbWebView.pauseTimers()
@@ -330,30 +339,65 @@ class HomeFragment : Fragment() {
         super.onHiddenChanged(hidden)
         if (_binding == null) return
         if (!hidden) {
-            binding.orbWebView.onResume()
-            binding.orbWebView.resumeTimers()
-            com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
+            applyActiveHomeMode()
             setOrbTheme(preferences.appTheme, preferences.customThemeColor)
             setOrbPersona(preferences.personality)
             updateGreeting()
             updateDateCard()
         } else {
+            hudController?.stopClock()
             binding.orbWebView.onPause()
             binding.orbWebView.pauseTimers()
+        }
+    }
+
+    private fun isHudThemeActive(): Boolean {
+        val t = preferences.appTheme
+        return t == "hud_red" || t == "hud_gold"
+    }
+
+    private fun applyActiveHomeMode() {
+        if (_binding == null) return
+        val theme = preferences.appTheme
+        val hudActive = theme == "hud_red" || theme == "hud_gold"
+        if (hudActive) {
+            binding.techBackdrop.visibility = View.GONE
+            binding.homeScroll.visibility = View.GONE
+            binding.homeInputBar.visibility = View.GONE
+            binding.hudLauncher.root.visibility = View.VISIBLE
+            binding.orbWebView.onPause()
+            binding.orbWebView.pauseTimers()
+            hudController?.applyTheme(theme, binding.root)
+            hudController?.startClock()
+            hudController?.updateStatus(lastHudStatusLabel, lastHudActive, preferences.personality)
+        } else {
+            hudController?.stopClock()
+            binding.hudLauncher.root.visibility = View.GONE
+            binding.techBackdrop.visibility = View.VISIBLE
+            binding.homeScroll.visibility = View.VISIBLE
+            binding.homeInputBar.visibility = View.VISIBLE
+            com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
+            binding.orbWebView.onResume()
+            binding.orbWebView.resumeTimers()
         }
     }
 
     /** Freeze the orb while a full-screen overlay (drawer / app grid) covers it. */
     fun pauseOrbRendering() {
         if (_binding == null) return
+        hudController?.stopClock()
         binding.orbWebView.onPause()
         binding.orbWebView.pauseTimers()
     }
 
     fun resumeOrbRendering() {
         if (_binding == null) return
-        binding.orbWebView.onResume()
-        binding.orbWebView.resumeTimers()
+        if (isHudThemeActive()) {
+            hudController?.startClock()
+        } else {
+            binding.orbWebView.onResume()
+            binding.orbWebView.resumeTimers()
+        }
     }
 
     private fun updateGreeting() {
@@ -391,6 +435,7 @@ class HomeFragment : Fragment() {
             else -> batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         }
         binding.tvBatteryPercent.text = if (percent in 0..100) "$percent%" else "--%"
+        hudController?.updateBattery(percent)
 
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         binding.tvBatteryStatus.text = when (status) {
@@ -428,6 +473,7 @@ class HomeFragment : Fragment() {
             binding.tvTemperature.text = "--°C"
             binding.tvWeatherCondition.text = "Location permission"
             binding.tvWeatherDetails.text = "Tap to allow weather"
+            hudController?.updateWeatherPermissionPrompt("Allow location", "Tap to allow weather")
         }
     }
 
@@ -441,6 +487,13 @@ class HomeFragment : Fragment() {
                 binding.tvWeatherDetails.text = weather.details
                 binding.ivWeatherIcon.setImageResource(weather.iconResId)
                 preferences.userLocation = weather.cityName
+                hudController?.updateWeather(
+                    weather.cityName,
+                    weather.temperature,
+                    weather.condition,
+                    weather.details,
+                    weather.iconResId
+                )
             } else if (_binding != null) {
                 binding.tvWeatherCondition.text = "Live weather • Tap to retry"
             }
@@ -546,42 +599,56 @@ class HomeFragment : Fragment() {
 
     private fun renderHomeStatus(status: HomeStatusState) {
         if (_binding == null) return
+        val statusLabel: String
+        val hudActive: Boolean
         when {
             status.isStandby -> {
                 setOrbState("idle")
-                binding.tvOrbStatus.text = "STANDBY"
+                statusLabel = "STANDBY"
+                hudActive = false
             }
             !status.isOn -> {
                 setOrbState("idle")
-                binding.tvOrbStatus.text = "TAP TO START"
+                statusLabel = "TAP TO START"
+                hudActive = false
             }
             status.isMuted -> {
                 setOrbState("idle")
-                binding.tvOrbStatus.text = "MIC MUTED"
+                statusLabel = "MIC MUTED"
+                hudActive = false
             }
             status.connection != "LIVE" -> {
                 setOrbState("thinking")
-                binding.tvOrbStatus.text = "CONNECTING"
+                statusLabel = "CONNECTING"
+                hudActive = true
             }
             else -> when (status.state) {
                 ConversationState.LISTENING -> {
                     setOrbState("listening")
-                    binding.tvOrbStatus.text = "LISTENING"
+                    statusLabel = "LISTENING"
+                    hudActive = true
                 }
                 ConversationState.SPEAKING -> {
                     setOrbState("speaking")
-                    binding.tvOrbStatus.text = "SPEAKING"
+                    statusLabel = "SPEAKING"
+                    hudActive = true
                 }
                 ConversationState.THINKING -> {
                     setOrbState("thinking")
-                    binding.tvOrbStatus.text = "THINKING"
+                    statusLabel = "THINKING"
+                    hudActive = true
                 }
                 ConversationState.IDLE -> {
                     setOrbState("idle")
-                    binding.tvOrbStatus.text = "READY"
+                    statusLabel = "READY"
+                    hudActive = true
                 }
             }
         }
+        binding.tvOrbStatus.text = statusLabel
+        lastHudStatusLabel = statusLabel
+        lastHudActive = hudActive
+        hudController?.updateStatus(statusLabel, hudActive, preferences.personality)
     }
 
     private fun openTodayInCalendar() {
@@ -604,7 +671,7 @@ class HomeFragment : Fragment() {
         ).show()
     }
 
-    private fun openBatteryUsage() {
+    internal fun openBatteryUsage() {
         val intents = listOf(
             Intent(Intent.ACTION_POWER_USAGE_SUMMARY),
             Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS)
@@ -749,6 +816,8 @@ class HomeFragment : Fragment() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroyView() {
+        hudController?.stopClock()
+        hudController = null
         super.onDestroyView()
         _binding = null
     }
