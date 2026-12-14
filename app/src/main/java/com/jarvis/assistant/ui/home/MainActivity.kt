@@ -222,6 +222,7 @@ class MainActivity : AppCompatActivity() {
         setupNavigationDock()
         selectPage(currentPage, animate = false)
         observeViewModel()
+        checkForAppUpdateOnLaunch()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -805,6 +806,48 @@ class MainActivity : AppCompatActivity() {
         }
 
         viewModel.toggleSession()
+    }
+
+    private fun checkForAppUpdateOnLaunch() {
+        lifecycleScope.launch {
+            delay(1800L)
+            val result = com.jarvis.assistant.util.AppUpdateManager.checkForUpdate(this@MainActivity)
+            val info = result.getOrNull() ?: return@launch
+            if (!info.isUpdateAvailable || isFinishing || isDestroyed) return@launch
+            binding.topBellDot.visibility = View.VISIBLE
+            if (com.jarvis.assistant.util.AppUpdateManager.isReleaseSkipped(this@MainActivity, info)) return@launch
+
+            val sizeText = if (info.apkSizeBytes > 0) {
+                String.format(java.util.Locale.US, " (%.1f MB)", info.apkSizeBytes / (1024.0 * 1024.0))
+            } else ""
+            val shaLine = info.remoteCommitSha.takeIf { it.isNotBlank() }?.let { "\nBuild: $it" }.orEmpty()
+
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("New JARVIS Update Available")
+                .setMessage("${info.title}$sizeText$shaLine\n\nNaya update ready hai. Direct app ke andar se download aur install kar sakte ho.")
+                .setPositiveButton("Update Now") { _, _ ->
+                    selectPage(TAB_UPDATES)
+                    showMessage("Downloading JARVIS update…")
+                    lifecycleScope.launch {
+                        val dl = com.jarvis.assistant.util.AppUpdateManager.downloadAndPrepareApk(this@MainActivity, info)
+                        dl.onSuccess { file ->
+                            val launched = com.jarvis.assistant.util.AppUpdateManager.launchApkInstaller(this@MainActivity, file)
+                            if (!launched) {
+                                showMessage("Allow 'Install unknown apps' for JARVIS, then tap Install APK in Updates.")
+                            }
+                        }.onFailure { err ->
+                            showMessage("Update download failed: ${err.message}")
+                        }
+                    }
+                }
+                .setNeutralButton("View Details") { _, _ ->
+                    selectPage(TAB_UPDATES)
+                }
+                .setNegativeButton("Later") { _, _ ->
+                    com.jarvis.assistant.util.AppUpdateManager.markReleaseSkipped(this@MainActivity, info)
+                }
+                .show()
+        }
     }
 
     private fun showBatteryPermissionDialog() {

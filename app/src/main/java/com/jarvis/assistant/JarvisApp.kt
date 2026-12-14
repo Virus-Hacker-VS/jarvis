@@ -2,7 +2,7 @@ package com.jarvis.assistant
 
 import android.app.Application
 import com.jarvis.assistant.security.SecurityManager
-import com.jarvis.assistant.audio.VoskModelManager
+import com.jarvis.assistant.audio.SherpaOnnxManager
 import com.jarvis.assistant.automation.command.CommandExecutor
 import com.jarvis.assistant.automation.contacts.ContactResolver
 import com.jarvis.assistant.automation.phone.PhoneControlManager
@@ -85,7 +85,7 @@ class JarvisApp : Application() {
             memoryManager = memoryManager
         )
 
-        VoskModelManager.init(this, CoroutineScope(Dispatchers.Default))
+        SherpaOnnxManager.init(this, CoroutineScope(Dispatchers.Default))
 
         // Root + Shizuku privilege detection (real-time, non-blocking)
         com.jarvis.assistant.privilege.PrivilegeManager.init(this)

@@ -28,15 +28,14 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.jarvis.assistant.JarvisApp
-import com.jarvis.assistant.audio.VoskModelManager
-import com.jarvis.assistant.audio.VoskWakeEngine
+import com.jarvis.assistant.audio.SherpaOnnxManager
+import com.jarvis.assistant.audio.SherpaWakeEngine
 import com.jarvis.assistant.audio.VoiceGenderDetector
 import com.jarvis.assistant.automation.phone.PhoneCallController
 import com.jarvis.assistant.data.model.GeminiConstants
 import com.jarvis.assistant.notifications.IncomingCallManager
 import com.jarvis.assistant.util.CallStateHelper
 import org.json.JSONObject
-import org.vosk.android.RecognitionListener as VoskRecognitionListener
 import com.jarvis.assistant.audio.AudioPlayer
 import com.jarvis.assistant.audio.AudioRecorder
 import com.jarvis.assistant.data.model.ConversationState
@@ -513,8 +512,8 @@ class JarvisConversationService : Service() {
         return com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value && ws.isSessionReady()
     }
 
-    // --- Standby / wake-word components (Pure Vosk) ---
-    private var voskWakeEngine: VoskWakeEngine? = null
+    // --- Standby / wake-word components (Sherpa-ONNX KWS + VAD + GTCRN + Speaker ID) ---
+    private var sherpaWakeEngine: SherpaWakeEngine? = null
     private var wakeWatchdogJob: Job? = null
     private var tts: TextToSpeech? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -683,13 +682,13 @@ class JarvisConversationService : Service() {
             if (_conversationState.value == ConversationState.SPEAKING) {
                 setConversationState(ConversationState.IDLE)
             }
-            if (_isStandby.value && voskWakeEngine == null &&
+            if (_isStandby.value && sherpaWakeEngine == null &&
                 !CallStateHelper.isCallOffhook(this) &&
                 !CallStateHelper.isCallRinging(this)
             ) {
                 serviceScope.launch {
                     delay(600L)
-                    if (_isStandby.value && voskWakeEngine == null &&
+                    if (_isStandby.value && sherpaWakeEngine == null &&
                         !CallStateHelper.isCallOffhook(this@JarvisConversationService) &&
                         !CallStateHelper.isCallRinging(this@JarvisConversationService)
                     ) {
@@ -3485,7 +3484,7 @@ class JarvisConversationService : Service() {
     }
 
     // ---------------------------------------------------------------------
-    // Standby / wake-word listening (Pure Vosk - Continuous Streaming)
+    // Standby / wake-word listening (Sherpa-ONNX KWS + VAD + GTCRN + Speaker ID)
     // ---------------------------------------------------------------------
 
     private fun enterStandby(announce: Boolean = false) {
@@ -3505,7 +3504,7 @@ class JarvisConversationService : Service() {
 
         serviceScope.launch(Dispatchers.Main) {
             delay(500)
-            if (_isStandby.value && voskWakeEngine == null) {
+            if (_isStandby.value && sherpaWakeEngine == null) {
                 startWakeListening()
             }
         }
@@ -3517,11 +3516,11 @@ class JarvisConversationService : Service() {
             wakeWatchdogJob = null
         }
         try {
-            voskWakeEngine?.stop()
+            sherpaWakeEngine?.stop()
         } catch (e: Exception) {
-            Log.e("JarvisService", "Error stopping Vosk wake engine: ${e.message}")
+            Log.e("JarvisService", "Error stopping Sherpa wake engine: ${e.message}")
         }
-        voskWakeEngine = null
+        sherpaWakeEngine = null
     }
 
     private fun exitStandbyListening() {
@@ -3531,7 +3530,7 @@ class JarvisConversationService : Service() {
 
     private fun startWakeListening() {
         if (!_isStandby.value) return
-        if (voskWakeEngine != null) return
+        if (sherpaWakeEngine != null) return
 
         // Never open the microphone during a phone call: Android blocks it and some
         // OEM ROMs show "Can't open during call". The watchdog retries after the call.
@@ -3539,22 +3538,19 @@ class JarvisConversationService : Service() {
             Log.i("JarvisService", "Wake listening deferred because a call is active")
             serviceScope.launch {
                 delay(8_000L)
-                if (_isStandby.value && voskWakeEngine == null && !isPhoneCallOffhook()) {
+                if (_isStandby.value && sherpaWakeEngine == null && !isPhoneCallOffhook()) {
                     startWakeListening()
                 }
             }
             return
         }
 
-        val model = VoskModelManager.model
-        if (model == null) {
-            Log.i("JarvisService", "Vosk model still loading; triggering init and will start once ready")
-            VoskModelManager.init(applicationContext, serviceScope)
-            serviceScope.launch {
-                VoskModelManager.isModelReady.collect { ready ->
-                    if (ready && _isStandby.value && voskWakeEngine == null) {
-                        startWakeListening()
-                    }
+        if (!SherpaOnnxManager.isModelReady) {
+            Log.i("JarvisService", "Sherpa KWS model still loading; triggering init and will start once ready")
+            SherpaOnnxManager.init(applicationContext, serviceScope)
+            SherpaOnnxManager.addOnReadyListener {
+                if (_isStandby.value && sherpaWakeEngine == null) {
+                    startWakeListening()
                 }
             }
             return
@@ -3562,23 +3558,14 @@ class JarvisConversationService : Service() {
 
         try {
             standbyActivatedTime = System.currentTimeMillis()
-            // Include short far-field phrases ("wake up") and all normal JARVIS variants.
-            val grammar = "[\"jarvis\", \"hey jarvis\", \"hi jarvis\", \"hello jarvis\", " +
-                "\"ok jarvis\", \"okay jarvis\", \"wake up\", \"wakeup\", \"wake up jarvis\", " +
-                "\"jarvis wake up\", \"hey jarvis wake up\", \"sun jarvis\", \"suno jarvis\", " +
-                "\"jarvis jarvis\", \"[unk]\"]"
-            val engine = VoskWakeEngine(
-                model = model,
-                speakerModel = VoskModelManager.speakerModel,
-                grammar = grammar,
-                listener = voskListener
-            )
-            engine.start()
-            voskWakeEngine = engine
-            startWakeWatchdog()
-            Log.i("JarvisService", "Vosk wake-word listening active (far-field gain + auto-retry)")
+            val engine = SherpaWakeEngine(listener = sherpaWakeListener)
+            if (engine.start()) {
+                sherpaWakeEngine = engine
+                startWakeWatchdog()
+                Log.i("JarvisService", "Sherpa-ONNX wake listening active (GTCRN denoiser + Silero VAD + Zipformer KWS)")
+            }
         } catch (e: Exception) {
-            Log.e("JarvisService", "Failed to start Vosk wake engine: ${e.message}", e)
+            Log.e("JarvisService", "Failed to start Sherpa wake engine: ${e.message}", e)
             stopWakeEngine()
             serviceScope.launch { _events.emit("Mic error: ${e.message}") }
         }
@@ -3593,14 +3580,14 @@ class JarvisConversationService : Service() {
 
                 // Pause the recognizer for the whole duration of a call, then resume.
                 if (isPhoneCallOffhook()) {
-                    if (voskWakeEngine != null) {
+                    if (sherpaWakeEngine != null) {
                         Log.i("JarvisService", "Call active: pausing wake microphone")
                         stopWakeEngine(cancelWatchdog = false)
                     }
                     continue
                 }
 
-                val engine = voskWakeEngine
+                val engine = sherpaWakeEngine
                 if (engine == null) {
                     startWakeListening()
                     break
@@ -3609,7 +3596,7 @@ class JarvisConversationService : Service() {
                 val stalled = engine.lastAudioFrameAt == 0L ||
                     now - engine.lastAudioFrameAt > 20_000L
                 if (stalled) {
-                    Log.w("JarvisService", "Wake microphone stalled; restarting recognizer")
+                    Log.w("JarvisService", "Wake microphone stalled; restarting Sherpa wake engine")
                     stopWakeEngine(cancelWatchdog = false)
                     delay(450L)
                     if (_isStandby.value) startWakeListening()
@@ -3619,175 +3606,59 @@ class JarvisConversationService : Service() {
         }
     }
 
-    private val voskListener = object : VoskRecognitionListener {
-        override fun onPartialResult(hypothesis: String?) {
-            // Far-field fast path: the restricted grammar already contains only wake
-            // phrases, so a partial that clearly contains "jarvis" with incoming
-            // speech-energy can wake instantly instead of waiting for the final result.
-            if (!_isStandby.value || hypothesis.isNullOrBlank()) return
-            if (CallStateHelper.isCallOffhook(this@JarvisConversationService)) return
+    private val sherpaWakeListener = object : SherpaWakeEngine.SherpaWakeListener {
+        override fun onKeywordDetected(keyword: String, cleanSpeechPcm: ByteArray) {
+            if (!_isStandby.value) return
+            if (isPhoneCallOffhook()) return
             val now = System.currentTimeMillis()
-            if (now - standbyActivatedTime < 700L) return
+            if (now - standbyActivatedTime < 800L) {
+                Log.d("JarvisService", "Ignored wake keyword during standby cooldown")
+                return
+            }
             if (now - lastWakeTriggerAt < 2_500L) return
 
-            val partial = try {
-                JSONObject(hypothesis).optString("partial", "").lowercase(Locale.ROOT)
-            } catch (_: Throwable) {
-                ""
-            }
-            if (!Regex("\\bjarvis\\b").containsMatchIn(partial)) return
-            val engineRms = voskWakeEngine?.lastRms ?: 0f
-            if (engineRms < 260f) return
-
-            Log.i("JarvisService", "Wake fast-path from partial result: '$partial' (rms=$engineRms)")
-            onWakeWordDetected()
-        }
-
-        override fun onResult(hypothesis: String?) {
-            checkVoskHypothesis(hypothesis)
-        }
-
-        override fun onFinalResult(hypothesis: String?) {
-            checkVoskHypothesis(hypothesis)
-        }
-
-        override fun onError(exception: Exception?) {
-            // The wake engine retries its own AudioRecord loop; the watchdog also
-            // restarts a stalled recognizer, so this is a log-only event.
-            Log.e("JarvisService", "Vosk error: ${exception?.message}")
-        }
-
-        override fun onTimeout() {
-            if (_isStandby.value && voskWakeEngine == null) {
-                startWakeListening()
-            }
-        }
-    }
-
-    private val VALID_WAKE_PHRASES = setOf(
-        "jarvis",
-        "hey jarvis",
-        "hi jarvis",
-        "hello jarvis",
-        "ok jarvis",
-        "okay jarvis",
-        "wake up",
-        "wakeup",
-        "wake up jarvis",
-        "jarvis wake up",
-        "hey jarvis wake up",
-        "sun jarvis",
-        "suno jarvis",
-        "jarvis jarvis"
-    )
-
-    private fun checkVoskHypothesis(hypothesisJson: String?) {
-        if (hypothesisJson.isNullOrBlank() || !_isStandby.value) return
-        if (isPhoneCallOffhook()) return
-
-        // 1. Standby cooldown: ignore microphone input for 800ms after entering standby
-        // to prevent ambient chimes or trailing speech from falsely re-triggering wake.
-        if (System.currentTimeMillis() - standbyActivatedTime < 800L) {
-            Log.d("JarvisService", "Ignored hypothesis during standby cooldown")
-            return
-        }
-
-        try {
-            val json = JSONObject(hypothesisJson)
-            val text = json.optString("text", "").trim().lowercase(Locale.ROOT)
-            if (text.isEmpty() || text == "[unk]") return
-
-            // Word-level array must be present: never wake blindly without confidence verification.
-            val resultArr = json.optJSONArray("result")
-            if (resultArr == null || resultArr.length() == 0) {
-                Log.d("JarvisService", "WAKE REJECTED: No word-level result array for '$text'. Ignored.")
-                return
-            }
-
-            var totalConf = 0.0
-            val wordList = mutableListOf<String>()
-            val wordConfMap = mutableMapOf<String, Double>()
-            for (i in 0 until resultArr.length()) {
-                val wObj = resultArr.getJSONObject(i)
-                val conf = wObj.optDouble("conf", 0.0)
-                val w = wObj.optString("word", "").trim().lowercase(Locale.ROOT)
-                if (w.isNotEmpty() && w != "[unk]") {
-                    totalConf += conf
-                    wordList.add(w)
-                    wordConfMap[w] = maxOf(wordConfMap[w] ?: 0.0, conf)
-                }
-            }
-
-            if (wordList.isEmpty()) return
-
-            val cleanPhrase = wordList.joinToString(" ")
-            val isMatch = cleanPhrase in VALID_WAKE_PHRASES ||
-                    VALID_WAKE_PHRASES.any { cleanPhrase.contains(it) } ||
-                    wordList.contains("jarvis")
-
-            if (!isMatch) {
-                Log.d("JarvisService", "WAKE REJECTED: '$cleanPhrase' is not an exact valid wake phrase.")
-                return
-            }
-
-            val avgConf = totalConf / wordList.size
-            val firstStart = resultArr.getJSONObject(0).optDouble("start", 0.0)
-            val lastEnd = resultArr.getJSONObject(resultArr.length() - 1).optDouble("end", 0.0)
-            val duration = lastEnd - firstStart
-
-            Log.i("JarvisService", "Vosk candidate hypothesis: '$cleanPhrase' (words=$wordList, avgConf=$avgConf, duration=${duration}s)")
-
-            // 4. Acoustic Verification: lowered thresholds for far-field speech while
-            // still requiring the exact wake phrase from the restricted grammar.
-            val jarvisConf = wordConfMap["jarvis"] ?: 0.0
-            val hasJarvis = wordList.contains("jarvis")
-            if (hasJarvis && jarvisConf < 0.45) {
-                Log.w("JarvisService", "WAKE REJECTED: 'jarvis' word confidence too low ($jarvisConf < 0.45). Ignored.")
-                return
-            }
-
-            if (wordList.size == 1) {
-                // Standalone "jarvis" / "wakeup"
-                if (avgConf < 0.52) {
-                    Log.w("JarvisService", "WAKE REJECTED: Single wake word failed checks (conf=$avgConf). Ignored.")
-                    return
-                }
-            } else {
-                // Multi-word phrases like "hey jarvis", "wake up jarvis"
-                if (avgConf < 0.42) {
-                    Log.w("JarvisService", "WAKE REJECTED: Wake phrase failed checks (conf=$avgConf). Ignored.")
-                    return
-                }
-            }
-
-            // 5. Owner Voice Verification (if enabled)
-            if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile()) {
-                val spkArray = json.optJSONArray("spk")
-                if (spkArray != null && spkArray.length() > 0) {
-                    val currentVector = FloatArray(spkArray.length()) { i -> spkArray.getDouble(i).toFloat() }
-                    val match = com.jarvis.assistant.audio.OwnerVoiceManager.verifySpeakerVector(currentVector, preferences)
+            // Owner Voice Verification & Identification (if enabled and compatible Sherpa profile exists)
+            if (preferences.isOwnerVoiceEnabled && OwnerVoiceManager.hasCompatibleOwnerProfile(preferences)) {
+                val match = OwnerVoiceManager.verifySpeakerAudio(cleanSpeechPcm, preferences)
+                if (match.hasExtractedVector) {
                     if (!match.isMatch) {
-                        Log.w("JarvisService", "WAKE REJECTED: Heard '$cleanPhrase', but speaker distance (${match.distance}) > threshold (${match.threshold}). Non-owner ignored!")
+                        Log.w(
+                            "JarvisService",
+                            "WAKE REJECTED: Heard '$keyword', but speaker dist (${match.distance}) > thr (${match.threshold}) [speaker='${match.identifiedSpeaker}']. Non-owner ignored!"
+                        )
                         return
-                    } else {
-                        lastOwnerVerifiedTimestamp = System.currentTimeMillis()
-                        isCurrentTurnOwnerVoiceVerified = true
-                        Log.i("JarvisService", "WAKE VERIFIED: Owner voice confirmed for '$cleanPhrase'! (Distance: ${match.distance}, Similarity: ${match.similarityPercent}%)")
                     }
+                    lastOwnerVerifiedTimestamp = now
+                    isCurrentTurnOwnerVoiceVerified = true
+                    ownerVerificationInconclusive = false
+                    Log.i(
+                        "JarvisService",
+                        "WAKE VERIFIED: Owner confirmed for '$keyword' (dist=${match.distance}, sim=${match.similarityPercent}%, speaker='${match.identifiedSpeaker}')"
+                    )
                 } else {
-                    // Some quiet/short utterances don't produce a speaker vector. Never
-                    // block the wake itself; the live turn stays unverified so every
-                    // risky tool call remains locked until the owner speaks clearly.
                     isCurrentTurnOwnerVoiceVerified = false
                     ownerVerificationInconclusive = true
-                    Log.w("JarvisService", "WAKE UNVERIFIED: No speaker vector for '$cleanPhrase'. Session starts with tools locked.")
+                    Log.w("JarvisService", "WAKE UNVERIFIED: Short audio for '$keyword'; session starts with tools locked until owner speaks clearly.")
                 }
             }
 
-            Log.i("JarvisService", "Vosk confirmed wake word: '$cleanPhrase' (conf=$avgConf, duration=${duration}s)")
+            Log.i("JarvisService", "Sherpa-ONNX confirmed wake keyword: '$keyword'")
             onWakeWordDetected()
-        } catch (e: Exception) {
-            Log.e("JarvisService", "Error in checkVoskHypothesis: ${e.message}")
+        }
+
+        override fun onError(error: Throwable) {
+            Log.e("JarvisService", "Sherpa wake error: ${error.message}")
+        }
+
+        override fun onStopped() {
+            if (_isStandby.value && sherpaWakeEngine == null && !isPhoneCallOffhook()) {
+                serviceScope.launch {
+                    delay(500L)
+                    if (_isStandby.value && sherpaWakeEngine == null) {
+                        startWakeListening()
+                    }
+                }
+            }
         }
     }
 
@@ -3967,7 +3838,7 @@ class JarvisConversationService : Service() {
                     }
 
                     if (ringing || offhook) {
-                        if (voskWakeEngine != null) {
+                        if (sherpaWakeEngine != null) {
                             Log.i("JarvisService", "Call state ringing/offhook: pausing wake microphone")
                             stopWakeEngine()
                         }
@@ -3982,7 +3853,7 @@ class JarvisConversationService : Service() {
                         pendingCallerName = null
                         IncomingCallManager.clearPending()
                         IncomingCallManager.cancelNotification(this@JarvisConversationService)
-                        if (_isStandby.value && voskWakeEngine == null) {
+                        if (_isStandby.value && sherpaWakeEngine == null) {
                             Log.i("JarvisService", "Call ended: resuming wake microphone")
                             startWakeListening()
                         }

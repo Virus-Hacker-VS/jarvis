@@ -8,13 +8,8 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep Vosk and JNA native libraries & models
--keep class org.vosk.** { *; }
--keep class com.sun.jna.** { *; }
--keepclassmembers class * extends com.sun.jna.** { *; }
--keep class net.java.dev.jna.** { *; }
-# JNA ships optional desktop AWT bridges that are not present on Android; app code does not use them.
--dontwarn java.awt.**
+# Keep Sherpa-ONNX native bindings & Kotlin models
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 
 # Keep Room database models
 -keep class androidx.room.** { *; }

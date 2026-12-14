@@ -2,8 +2,6 @@ package com.jarvis.assistant.audio
 
 import android.util.Log
 import com.jarvis.assistant.data.preferences.AppPreferences
-import org.json.JSONObject
-import org.vosk.Recognizer
 import kotlin.math.sqrt
 
 data class VoiceMatchResult(
@@ -11,24 +9,28 @@ data class VoiceMatchResult(
     val distance: Float,
     val similarityPercent: Int,
     val threshold: Float,
-    val hasExtractedVector: Boolean = true
+    val hasExtractedVector: Boolean = true,
+    val identifiedSpeaker: String = "",
 )
 
+/**
+ * Owner Voice Verification & Speaker Identification powered by Sherpa-ONNX:
+ * - GTCRN Speech Enhancement (removes background noise)
+ * - Silero VAD (extracts voiced speech frames)
+ * - 3DSpeaker ERes2Net VoxCeleb 16k (`SpeakerEmbeddingExtractor`)
+ * - `SpeakerEmbeddingManager` for multi-speaker verification & identification
+ */
 object OwnerVoiceManager {
     private const val TAG = "OwnerVoiceManager"
 
-    // Vosk/Kaldi 128-d x-vector cosine distance thresholds.
-    // For identical speaker across mobile recordings with varying distance/pitch,
-    // cosine distance (1.0 - cosSim) ranges between 0.40 and 0.68.
-    // Completely different speakers typically measure 0.85 to 1.30+.
-    const val DEFAULT_THRESHOLD = 0.70f   // Balanced: reliable owner match, 100% blocks strangers
-    const val STRICT_THRESHOLD = 0.62f    // Strict: high security
-    const val RELAXED_THRESHOLD = 0.78f   // Relaxed: tolerant of noisy environments
+    // Cosine distance (1.0 - cosine_similarity) thresholds for 192-d 3DSpeaker ERes2Net embeddings.
+    // Same speaker typically scores cosSim 0.38..0.85 (distance 0.15..0.62); strangers > 0.78.
+    const val DEFAULT_THRESHOLD = 0.70f
+    const val STRICT_THRESHOLD = 0.62f
+    const val RELAXED_THRESHOLD = 0.78f
 
     /**
-     * Calculates the cosine distance between two speaker embedding vectors:
-     * distance = 1.0 - (dot(v1, v2) / (norm(v1) * norm(v2)))
-     * Range is [0.0, 2.0]. Lower values indicate identical vocal characteristics.
+     * Calculates cosine distance in [0.0, 2.0]: 1.0 - dot(norm(v1), norm(v2)).
      */
     fun calculateCosineDistance(v1: FloatArray, v2: FloatArray): Float {
         if (v1.isEmpty() || v2.isEmpty() || v1.size != v2.size) return 1.0f
@@ -45,181 +47,151 @@ object OwnerVoiceManager {
             norm2 += b * b
         }
 
-        if (norm1 <= 0.0 || norm2 <= 0.0) return 1.0f
+        val denom = sqrt(norm1) * sqrt(norm2)
+        if (denom <= 1e-9) return 1.0f
 
-        val cosSim = (dot / (sqrt(norm1) * sqrt(norm2))).coerceIn(-1.0, 1.0)
-        return (1.0 - cosSim).toFloat().coerceIn(0.0f, 2.0f)
+        val cosSim = (dot / denom).coerceIn(-1.0, 1.0)
+        return (1.0 - cosSim).toFloat()
     }
 
     /**
-     * Converts a cosine distance to a human-friendly similarity percentage [0..100].
-     */
-    fun distanceToSimilarityPercent(distance: Float): Int {
-        val sim = (1.0f - (distance / 1.35f)) * 100f
-        return sim.toInt().coerceIn(0, 100)
-    }
-
-    /**
-     * Computes the centroid (normalized average) of multiple speaker sample embeddings.
+     * Computes L2-normalized mean centroid of enrolled speaker embeddings.
      */
     fun averageVectors(vectors: List<FloatArray>): FloatArray? {
         if (vectors.isEmpty()) return null
         val dim = vectors[0].size
+        if (dim == 0) return null
+
         val avg = FloatArray(dim)
-
+        var count = 0
         for (vec in vectors) {
-            if (vec.size != dim) continue
-            for (i in 0 until dim) {
-                avg[i] += vec[i]
+            if (vec.size == dim) {
+                for (i in 0 until dim) {
+                    avg[i] += vec[i]
+                }
+                count++
             }
         }
+        if (count == 0) return null
 
-        val count = vectors.size.toFloat()
+        var normSq = 0.0
         for (i in 0 until dim) {
-            avg[i] /= count
+            avg[i] /= count.toFloat()
+            normSq += avg[i] * avg[i]
         }
-
-        // Normalize the averaged vector
-        var norm = 0.0
-        for (v in avg) {
-            norm += v.toDouble() * v.toDouble()
-        }
-        val sqrtNorm = sqrt(norm).toFloat()
-        if (sqrtNorm > 0f) {
+        val norm = sqrt(normSq).toFloat()
+        if (norm > 1e-6f) {
             for (i in 0 until dim) {
-                avg[i] /= sqrtNorm
+                avg[i] /= norm
             }
         }
-
         return avg
     }
 
     /**
-     * Extracts a speaker embedding vector (x-vector) from a 16kHz mono 16-bit PCM audio buffer.
+     * Extracts a 192-d Sherpa-ONNX speaker embedding from raw 16kHz PCM16 audio
+     * after GTCRN noise reduction + Silero VAD voiced framing.
      */
-    @Synchronized
-    fun extractSpeakerVector(pcmAudio: ByteArray): FloatArray? {
-        val model = VoskModelManager.model
-        val spkModel = VoskModelManager.speakerModel
-
-        if (model == null || spkModel == null) {
-            Log.w(TAG, "Cannot extract speaker vector: Vosk model or speaker model is not ready")
+    fun extractSpeakerVector(pcmBytes: ByteArray): FloatArray? {
+        if (!SherpaOnnxManager.isSpeakerModelReady) {
+            Log.w(TAG, "Sherpa speaker model not ready yet")
             return null
         }
-        if (pcmAudio.size < 3200) { // Require at least 100ms of audio (16000 * 2 * 0.1)
-            Log.w(TAG, "Audio buffer too short for speaker extraction (${pcmAudio.size} bytes)")
-            return null
-        }
+        if (pcmBytes.size < 3200) return null
+        return SherpaOnnxManager.computeSpeakerEmbedding(pcmBytes)
+    }
 
-        var rec: Recognizer? = null
-        return try {
-            rec = Recognizer(model, 16000.0f, spkModel)
-
-            // Feed audio in clean 4096-byte blocks so Kaldi's acoustic and x-vector pipeline processes all frames
-            var offset = 0
-            val chunkSize = 4096
-            while (offset < pcmAudio.size) {
-                val len = minOf(chunkSize, pcmAudio.size - offset)
-                rec.acceptWaveForm(pcmAudio.copyOfRange(offset, offset + len), len)
-                offset += len
-            }
-
-            // Feed 400ms of trailing silence padding so Kaldi's nnet3 context window completes pooling on short commands
-            val silencePadding = ByteArray(12800)
-            rec.acceptWaveForm(silencePadding, silencePadding.size)
-
-            val jsonStr = rec.finalResult
-            if (jsonStr.isNullOrBlank()) return null
-
-            val json = JSONObject(jsonStr)
-            if (json.has("spk")) {
-                val arr = json.getJSONArray("spk")
-                val vector = FloatArray(arr.length()) { i -> arr.getDouble(i).toFloat() }
-                if (vector.isNotEmpty()) vector else null
-            } else {
-                Log.d(TAG, "No 'spk' field found in Vosk final result: $jsonStr")
-                null
-            }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error extracting speaker vector from PCM: ${e.message}", e)
-            null
-        } finally {
-            try {
-                rec?.close()
-            } catch (_: Exception) {}
-        }
+    fun hasCompatibleOwnerProfile(prefs: AppPreferences): Boolean {
+        val master = prefs.getOwnerVoiceProfile() ?: return false
+        return master.isNotEmpty() && master.size == SherpaOnnxManager.speakerEmbeddingDim
     }
 
     /**
-     * Verifies an extracted speaker vector against the enrolled owner profile stored in preferences.
-     * Uses multi-sample nearest-neighbor + centroid matching:
-     * Compares against both the averaged centroid AND each individual enrolled sample vector.
+     * Verifies a pre-extracted speaker embedding against enrolled owner embeddings and
+     * Sherpa's [SpeakerEmbeddingManager] for owner authentication & identification.
      */
     fun verifySpeakerVector(currentVector: FloatArray, prefs: AppPreferences): VoiceMatchResult {
-        val masterProfile = prefs.getOwnerVoiceProfile()
-        val sampleProfiles = prefs.getOwnerVoiceSamples()
         val threshold = prefs.ownerVoiceThreshold
-
-        if ((masterProfile == null || masterProfile.isEmpty()) && sampleProfiles.isEmpty()) {
-            // No profile enrolled yet; allow all speakers by default
-            return VoiceMatchResult(
-                isMatch = true,
-                distance = 0.0f,
-                similarityPercent = 100,
-                threshold = threshold
-            )
-        }
-
-        var minDistance = 2.0f
-
-        // Check against master centroid
-        if (masterProfile != null && masterProfile.isNotEmpty()) {
-            val d = calculateCosineDistance(currentVector, masterProfile)
-            if (d < minDistance) minDistance = d
-        }
-
-        // Check against each enrolled sample vector for optimal match across tones/cadences
-        for (sample in sampleProfiles) {
-            val d = calculateCosineDistance(currentVector, sample)
-            if (d < minDistance) minDistance = d
-        }
-
-        val isMatch = minDistance <= threshold
-        val similarityPercent = distanceToSimilarityPercent(minDistance)
-
-        return VoiceMatchResult(
-            isMatch = isMatch,
-            distance = minDistance,
-            similarityPercent = similarityPercent,
-            threshold = threshold
-        )
-    }
-
-    /**
-     * Verifies raw PCM audio against the enrolled owner profile.
-     */
-    fun verifySpeakerAudio(pcmAudio: ByteArray, prefs: AppPreferences): VoiceMatchResult {
         if (!prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile()) {
-            return VoiceMatchResult(
-                isMatch = true,
-                distance = 0.0f,
-                similarityPercent = 100,
-                threshold = prefs.ownerVoiceThreshold
-            )
+            return VoiceMatchResult(isMatch = true, distance = 0.0f, similarityPercent = 100, threshold = threshold)
         }
 
-        val vector = extractSpeakerVector(pcmAudio)
-        if (vector == null) {
-            Log.w(TAG, "Could not extract speaker vector from audio; insufficient voiced frames")
+        val masterProfile = prefs.getOwnerVoiceProfile()
+        val individualSamples = prefs.getOwnerVoiceSamples()
+
+        val compatibleSamples = individualSamples.filter { it.size == currentVector.size }
+        val compatibleMaster = masterProfile?.takeIf { it.size == currentVector.size }
+
+        if (compatibleMaster == null && compatibleSamples.isEmpty()) {
+            Log.w(
+                TAG,
+                "Stored owner profile dim (${masterProfile?.size ?: 0}) != Sherpa embedding dim (${currentVector.size}); re-enrollment needed"
+            )
             return VoiceMatchResult(
                 isMatch = false,
                 distance = 1.0f,
                 similarityPercent = 0,
-                threshold = prefs.ownerVoiceThreshold,
-                hasExtractedVector = false
+                threshold = threshold,
+                hasExtractedVector = false,
             )
         }
 
-        return verifySpeakerVector(vector, prefs)
+        val distances = mutableListOf<Float>()
+        if (compatibleMaster != null) {
+            distances.add(calculateCosineDistance(compatibleMaster, currentVector))
+        }
+        for (sampleVec in compatibleSamples) {
+            distances.add(calculateCosineDistance(sampleVec, currentVector))
+        }
+
+        val minDistance = distances.minOrNull() ?: 1.0f
+        val minSimilarity = (1.0f - threshold).coerceIn(0.05f, 0.95f)
+        val managerVerified = SherpaOnnxManager.verifyNamedSpeaker(
+            SherpaOnnxManager.OWNER_SPEAKER_NAME,
+            currentVector,
+            minSimilarity,
+        )
+        val identified = SherpaOnnxManager.identifySpeaker(currentVector, minSimilarity)
+
+        val simPercent = (((1.0f - minDistance).coerceIn(0f, 1f)) * 100f).toInt()
+        val isMatch = (minDistance <= threshold) || managerVerified
+
+        Log.d(
+            TAG,
+            "Voice check: minDist=${"%.3f".format(minDistance)} (thr=$threshold), mgrVerified=$managerVerified, speaker='$identified', sim=$simPercent%, match=$isMatch"
+        )
+
+        return VoiceMatchResult(
+            isMatch = isMatch,
+            distance = minDistance,
+            similarityPercent = simPercent,
+            threshold = threshold,
+            hasExtractedVector = true,
+            identifiedSpeaker = identified,
+        )
+    }
+
+    /**
+     * Verifies raw 16 kHz PCM16 audio (with automatic GTCRN denoising + Silero VAD + ERes2Net).
+     */
+    fun verifySpeakerAudio(pcmBytes: ByteArray, prefs: AppPreferences): VoiceMatchResult {
+        val threshold = prefs.ownerVoiceThreshold
+        if (!prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile()) {
+            return VoiceMatchResult(isMatch = true, distance = 0.0f, similarityPercent = 100, threshold = threshold)
+        }
+
+        val currentVector = extractSpeakerVector(pcmBytes)
+        if (currentVector == null) {
+            Log.w(TAG, "Could not extract speaker vector from ${pcmBytes.size} bytes")
+            return VoiceMatchResult(
+                isMatch = false,
+                distance = 1.0f,
+                similarityPercent = 0,
+                threshold = threshold,
+                hasExtractedVector = false,
+            )
+        }
+
+        return verifySpeakerVector(currentVector, prefs)
     }
 }

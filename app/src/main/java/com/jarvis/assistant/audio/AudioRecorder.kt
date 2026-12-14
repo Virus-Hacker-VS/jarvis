@@ -105,65 +105,90 @@ class AudioRecorder(
                 try {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
                 } catch (_: Exception) {}
+                val onlineDenoiser = try {
+                    SherpaOnnxManager.createOnlineDenoiser()
+                } catch (_: Throwable) {
+                    null
+                }
                 val buffer = ByteArray(CHUNK_SIZE_BYTES)
                 var currentRecord: AudioRecord? = record
-                while (isActive && isRecording.get()) {
-                    var consecutiveErrors = 0
-                    while (isActive && isRecording.get() && currentRecord != null) {
-                        try {
-                            val readBytes = currentRecord.read(buffer, 0, buffer.size)
-                            if (readBytes > 0) {
-                                consecutiveErrors = 0
-                                val freq = AudioUtils.analyzeFrequency(buffer, readBytes, SAMPLE_RATE)
-                                if (!isMuted.get()) {
-                                    val chunkCopy = buffer.copyOf(readBytes)
-                                    onAudioChunk(chunkCopy, freq.amplitude, freq)
-                                } else {
-                                    onAudioChunk(ByteArray(0), 0f, AudioFrequencyData())
+                try {
+                    while (isActive && isRecording.get()) {
+                        var consecutiveErrors = 0
+                        while (isActive && isRecording.get() && currentRecord != null) {
+                            try {
+                                val readBytes = currentRecord.read(buffer, 0, buffer.size)
+                                if (readBytes > 0) {
+                                    consecutiveErrors = 0
+                                    if (!isMuted.get()) {
+                                        val cleanBytes = if (onlineDenoiser != null) {
+                                            try {
+                                                val rawFloats = SherpaOnnxManager.pcm16ToFloatArray(buffer, 0, readBytes)
+                                                val out = onlineDenoiser.run(rawFloats, SAMPLE_RATE)
+                                                if (out.samples.isNotEmpty()) {
+                                                    SherpaOnnxManager.floatArrayToPcm16(out.samples)
+                                                } else {
+                                                    buffer.copyOf(readBytes)
+                                                }
+                                            } catch (_: Throwable) {
+                                                buffer.copyOf(readBytes)
+                                            }
+                                        } else {
+                                            buffer.copyOf(readBytes)
+                                        }
+                                        val freq = AudioUtils.analyzeFrequency(cleanBytes, cleanBytes.size, SAMPLE_RATE)
+                                        onAudioChunk(cleanBytes, freq.amplitude, freq)
+                                    } else {
+                                        onAudioChunk(ByteArray(0), 0f, AudioFrequencyData())
+                                    }
+                                } else if (readBytes < 0) {
+                                    consecutiveErrors++
+                                    Log.w(TAG, "AudioRecord read error code: $readBytes (error count: $consecutiveErrors)")
+                                    delay(40)
+                                    if (consecutiveErrors > 10 && isRecording.get()) {
+                                        Log.e(TAG, "Consecutive AudioRecord read errors exceeded limit. Attempting auto-recovery...")
+                                        break
+                                    }
                                 }
-                            } else if (readBytes < 0) {
-                                consecutiveErrors++
-                                Log.w(TAG, "AudioRecord read error code: $readBytes (error count: $consecutiveErrors)")
-                                delay(40)
-                                if (consecutiveErrors > 10 && isRecording.get()) {
-                                    Log.e(TAG, "Consecutive AudioRecord read errors exceeded limit. Attempting auto-recovery...")
-                                    break
-                                }
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Exception during AudioRecord read loop: ${e.message}", e)
+                                delay(50)
                             }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Exception during AudioRecord read loop: ${e.message}", e)
-                            delay(50)
                         }
-                    }
 
-                    // Auto-recovery if broken but still meant to be recording:
-                    if (isActive && isRecording.get()) {
-                        delay(400)
-                        try {
-                            currentRecord?.release()
-                        } catch (_: Exception) {}
-                        try {
-                            val newRecord = AudioRecord(
-                                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                                SAMPLE_RATE,
-                                CHANNEL_CONFIG,
-                                AUDIO_FORMAT,
-                                bufferSize
-                            )
-                            if (newRecord.state == AudioRecord.STATE_INITIALIZED) {
-                                newRecord.startRecording()
-                                currentRecord = newRecord
-                                audioRecord = newRecord
-                                Log.i(TAG, "AudioRecord successfully auto-recovered and restarted!")
-                            } else {
-                                newRecord.release()
+                        // Auto-recovery if broken but still meant to be recording:
+                        if (isActive && isRecording.get()) {
+                            delay(400)
+                            try {
+                                currentRecord?.release()
+                            } catch (_: Exception) {}
+                            try {
+                                val newRecord = AudioRecord(
+                                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                                    SAMPLE_RATE,
+                                    CHANNEL_CONFIG,
+                                    AUDIO_FORMAT,
+                                    bufferSize
+                                )
+                                if (newRecord.state == AudioRecord.STATE_INITIALIZED) {
+                                    newRecord.startRecording()
+                                    currentRecord = newRecord
+                                    audioRecord = newRecord
+                                    Log.i(TAG, "AudioRecord successfully auto-recovered and restarted!")
+                                } else {
+                                    newRecord.release()
+                                    delay(1000)
+                                }
+                            } catch (reInitEx: Exception) {
+                                Log.e(TAG, "AudioRecord auto-recovery failed: ${reInitEx.message}")
                                 delay(1000)
                             }
-                        } catch (reInitEx: Exception) {
-                            Log.e(TAG, "AudioRecord auto-recovery failed: ${reInitEx.message}")
-                            delay(1000)
                         }
                     }
+                } finally {
+                    try {
+                        onlineDenoiser?.release()
+                    } catch (_: Throwable) {}
                 }
             }
             true

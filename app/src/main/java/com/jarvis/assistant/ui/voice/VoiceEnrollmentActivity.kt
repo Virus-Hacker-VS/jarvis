@@ -17,7 +17,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.audio.OwnerVoiceManager
-import com.jarvis.assistant.audio.VoskModelManager
+import com.jarvis.assistant.audio.SherpaOnnxManager
 import com.jarvis.assistant.databinding.ActivityVoiceEnrollmentBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,8 +64,8 @@ class VoiceEnrollmentActivity : AppCompatActivity() {
 
         binding.btnBack.setOnClickListener { finish() }
 
-        // Trigger Vosk initialization in background if not already started
-        VoskModelManager.init(applicationContext, lifecycleScope)
+        // Initialize Sherpa-ONNX offline voice engine & speaker model in background
+        SherpaOnnxManager.init(applicationContext, lifecycleScope)
 
         setupUI()
         setupListeners()
@@ -86,10 +86,17 @@ class VoiceEnrollmentActivity : AppCompatActivity() {
         binding.switchOwnerOnly.isEnabled = hasProfile
 
         if (hasProfile) {
-            binding.tvEnrollmentStatus.text = if (isEnabled) "OWNER VOICE: ACTIVE" else "OWNER VOICE: PAUSED"
-            binding.tvEnrollmentStatus.setTextColor(getColor(if (isEnabled) R.color.primary_cyan else R.color.text_secondary))
-            binding.tvStatusDescription.text = "Jarvis is calibrated to your voice. Any speech or commands from other people are automatically blocked."
-            binding.viewStatusDot.setBackgroundResource(if (isEnabled) R.drawable.circle_cyan else R.drawable.circle_cyan)
+            val isLegacyVoskProfile = SherpaOnnxManager.isSpeakerModelReady && !OwnerVoiceManager.hasCompatibleOwnerProfile(preferences)
+            if (isLegacyVoskProfile) {
+                binding.tvEnrollmentStatus.text = "OWNER VOICE: UPGRADE NEEDED"
+                binding.tvEnrollmentStatus.setTextColor(getColor(R.color.status_amber))
+                binding.tvStatusDescription.text = "Sherpa-ONNX noise-cancelled voice ID is active. Please re-record 3 quick samples below to upgrade your voice profile."
+            } else {
+                binding.tvEnrollmentStatus.text = if (isEnabled) "OWNER VOICE: ACTIVE" else "OWNER VOICE: PAUSED"
+                binding.tvEnrollmentStatus.setTextColor(getColor(if (isEnabled) R.color.primary_cyan else R.color.text_secondary))
+                binding.tvStatusDescription.text = "Jarvis is calibrated to your voice with Sherpa-ONNX GTCRN noise suppression. Any speech from other people is blocked."
+                binding.viewStatusDot.setBackgroundResource(if (isEnabled) R.drawable.circle_cyan else R.drawable.circle_cyan)
+            }
         } else {
             binding.tvEnrollmentStatus.text = "OWNER VOICE: NOT ENROLLED"
             binding.tvEnrollmentStatus.setTextColor(getColor(R.color.status_amber))
@@ -241,7 +248,8 @@ class VoiceEnrollmentActivity : AppCompatActivity() {
                         if (masterProfile != null) {
                             preferences.saveOwnerVoiceProfile(masterProfile, recordedVectors)
                             preferences.isOwnerVoiceEnabled = true
-                            Toast.makeText(this@VoiceEnrollmentActivity, "Voice profile trained successfully!", Toast.LENGTH_LONG).show()
+                            SherpaOnnxManager.syncOwnerToSpeakerManager(preferences)
+                            Toast.makeText(this@VoiceEnrollmentActivity, "Voice profile trained with Sherpa-ONNX!", Toast.LENGTH_LONG).show()
                             setupUI()
                         } else {
                             Toast.makeText(this@VoiceEnrollmentActivity, "Failed to average voice vectors. Please retry.", Toast.LENGTH_SHORT).show()
