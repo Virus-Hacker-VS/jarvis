@@ -125,7 +125,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
-    implementation("xyz.rementia:openwakeword:0.1.5")
     implementation("com.google.zxing:core:3.5.3")
 
     // Shizuku privileged APIs (latest stable on Maven Central)
