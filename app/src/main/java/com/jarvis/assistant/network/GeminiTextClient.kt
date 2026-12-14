@@ -227,12 +227,18 @@ object GeminiTextClient {
         if (clean.startsWith("```") && clean.endsWith("```")) {
             clean = clean.removePrefix("```").removeSuffix("```").trim()
         }
-        if ((clean.startsWith("\"") && clean.endsWith("\"") && clean.length >= 2) ||
-            (clean.startsWith("“") && clean.endsWith("”") && clean.length >= 2)
-        ) {
-            clean = clean.substring(1, clean.length - 1).trim()
+        fun stripQuotes(s: String): String {
+            var cur = s.trim()
+            if ((cur.startsWith("\"") && cur.endsWith("\"") && cur.length >= 2) ||
+                (cur.startsWith("“") && cur.endsWith("”") && cur.length >= 2)
+            ) {
+                cur = cur.substring(1, cur.length - 1).trim()
+            }
+            return cur
         }
-        clean = clean.replace(Regex("^(Me|Reply|JARVIS|Jarvis)\\s*:\\s*", RegexOption.IGNORE_CASE), "").trim()
+        clean = stripQuotes(clean)
+        clean = clean.replace(Regex("^(Me|Reply|JARVIS|Jarvis)\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+        clean = stripQuotes(clean)
         return clean.takeIf { it.isNotBlank() }?.take(500)
     }
 
