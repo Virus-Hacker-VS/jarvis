@@ -28,6 +28,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.jarvis.assistant.JarvisApp
+import com.jarvis.assistant.audio.OwnerVoiceManager
 import com.jarvis.assistant.audio.SherpaOnnxManager
 import com.jarvis.assistant.audio.SherpaWakeEngine
 import com.jarvis.assistant.audio.VoiceGenderDetector
