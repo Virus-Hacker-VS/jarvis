@@ -122,6 +122,11 @@ class MainActivity : AppCompatActivity() {
                     return@registerForActivityResult
                 }
                 val projection = mediaProjectionManager.getMediaProjection(result.resultCode, result.data!!)
+                    ?: run {
+                        JarvisConversationService.demoteFromMediaProjection()
+                        Toast.makeText(this, "Android did not return a screen projection.", Toast.LENGTH_LONG).show()
+                        return@registerForActivityResult
+                    }
                 val metrics = android.util.DisplayMetrics()
                 @Suppress("DEPRECATION")
                 windowManager.defaultDisplay.getRealMetrics(metrics)

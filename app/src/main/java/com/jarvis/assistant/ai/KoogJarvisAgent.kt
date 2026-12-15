@@ -93,7 +93,7 @@ object KoogJarvisAgent {
             require(apiKey.isNotBlank()) { "Gemini API key required for Koog agent execution" }
             val executor = simpleGoogleAIExecutor(apiKey.trim())
             val tools = JarvisKoogTools(context.applicationContext)
-            val registry = ToolRegistry(tools.asTools())
+            val registry = ToolRegistry.builder().tools(tools).build()
             val agent = AIAgent.builder()
                 .promptExecutor(executor)
                 .llmModel(GoogleModels.Gemini2_5Flash)
