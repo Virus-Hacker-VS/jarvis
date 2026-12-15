@@ -29,10 +29,15 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 158
-        versionName = "2.1.0"
+        versionCode = 159
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        externalNativeBuild {
+            cmake {
+                arguments("-DANDROID_STL=c++_shared")
+            }
+        }
         val gitSha = System.getenv("GITHUB_SHA")?.take(7)?.ifBlank { null } ?: "local"
         buildConfigField("String", "GIT_SHA", buildConfigString(gitSha))
         buildConfigField("String", "DEVELOPER_NAME", buildConfigString(developerName.ifBlank { "Unverified developer" }))
@@ -72,7 +77,7 @@ android {
     packaging {
         jniLibs {
             excludes += listOf("lib/x86/**", "lib/x86_64/**")
-            pickFirsts += listOf("lib/**/libc++_shared.so")
+            pickFirsts += listOf("lib/**/libc++_shared.so", "lib/**/libonnxruntime.so")
         }
         resources {
             excludes += listOf(
@@ -108,10 +113,17 @@ android {
         }
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
     buildFeatures {
         viewBinding = true
         buildConfig = true
         aidl = true
+        prefab = true
     }
 
     lint {
@@ -125,6 +137,11 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
+}
+
+configurations.all {
+    // full protobuf-java (3.25.5) includes GeneratedMessageLite; prevent duplicate-class clash with protobuf-javalite
+    exclude(group = "com.google.protobuf", module = "protobuf-javalite")
 }
 
 tasks.register("verifyReleaseSecurityInputs") {
@@ -155,6 +172,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
@@ -164,6 +182,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation("com.github.gkonovalov.android-vad:silero:2.0.10")
+    implementation("com.google.oboe:oboe:1.11.2")
+    compileOnly("io.github.libxposed:api:102.0.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.google.zxing:core:3.5.3")
 

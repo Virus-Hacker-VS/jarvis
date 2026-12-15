@@ -2694,6 +2694,28 @@ class JarvisConversationService : Service() {
                         result.put("message", report)
                     }
 
+                    "schedule_delayed_task" -> {
+                        val title = args.optString("title", "JARVIS Reminder").trim().ifBlank { "JARVIS Reminder" }
+                        val message = args.optString("message", "").trim()
+                        val delayMins = args.optLong("delay_minutes", 5L).coerceAtLeast(1L)
+                        val shellCmd = args.optString("shell_command", "").trim()
+                        if (message.isBlank()) {
+                            result.put("success", false)
+                            result.put("message", "Reminder message is required.")
+                        } else {
+                            val workId = com.jarvis.assistant.work.WorkScheduler.scheduleDelayedTask(
+                                context = applicationContext,
+                                title = title,
+                                message = message,
+                                delayMinutes = delayMins,
+                                shellCommand = shellCmd
+                            )
+                            result.put("success", true)
+                            result.put("work_name", workId)
+                            result.put("message", "Scheduled WorkManager task '$title' for $delayMins minute(s) from now.")
+                        }
+                    }
+
                     "remember_fact" -> {
                         val fact = args.optString("fact", "").trim()
                         if (fact.isBlank()) {

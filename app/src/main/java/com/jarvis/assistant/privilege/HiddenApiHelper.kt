@@ -47,4 +47,10 @@ object HiddenApiHelper {
             defaultValue
         }
     }
+
+    fun diagnosticStatus(): String {
+        val active = ensureExemptions()
+        val sdkProp = getSystemProperty("ro.build.version.sdk", Build.VERSION.SDK_INT.toString())
+        return "HiddenApiBypass(active=$active, propSdk=$sdkProp)"
+    }
 }

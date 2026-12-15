@@ -112,6 +112,9 @@ class JarvisApp : Application() {
         // Root + Shizuku privilege detection (real-time, non-blocking)
         com.jarvis.assistant.privilege.PrivilegeManager.init(this)
 
+        // Persistent Doze-safe maintenance & vector indexing worker
+        com.jarvis.assistant.work.WorkScheduler.scheduleMaintenance(this)
+
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var startedActivities = 0
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {

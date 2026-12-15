@@ -248,4 +248,20 @@ object ScreenVisionEngine {
         }
         return best
     }
+
+    data class StructuredOcrHints(
+        val urls: List<String>,
+        val emails: List<String>,
+        val otps: List<String>
+    )
+
+    fun extractStructuredHints(rawText: String): StructuredOcrHints {
+        val urls = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+            .findAll(rawText).map { it.value.trimEnd('.', ',', ')') }.distinct().take(6).toList()
+        val emails = Regex("""[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}""")
+            .findAll(rawText).map { it.value }.distinct().take(6).toList()
+        val otps = Regex("""\b\d{4,8}\b""")
+            .findAll(rawText).map { it.value }.distinct().take(6).toList()
+        return StructuredOcrHints(urls = urls, emails = emails, otps = otps)
+    }
 }

@@ -84,6 +84,17 @@ object UiAutomatorBridge {
         return res.success
     }
 
+    suspend fun scrollPrivileged(direction: String, screenW: Int = 1080, screenH: Int = 2400): Boolean {
+        val cx = screenW / 2
+        return when (direction.lowercase(Locale.ROOT).trim()) {
+            "down" -> swipePrivileged(cx, (screenH * 0.72f).toInt(), cx, (screenH * 0.28f).toInt(), 300)
+            "up" -> swipePrivileged(cx, (screenH * 0.30f).toInt(), cx, (screenH * 0.76f).toInt(), 300)
+            "left" -> swipePrivileged((screenW * 0.20f).toInt(), screenH / 2, (screenW * 0.80f).toInt(), screenH / 2, 260)
+            "right" -> swipePrivileged((screenW * 0.80f).toInt(), screenH / 2, (screenW * 0.20f).toInt(), screenH / 2, 260)
+            else -> false
+        }
+    }
+
     fun parseUiAutomatorXml(xml: String): List<PrivilegedUiNode> {
         val out = mutableListOf<PrivilegedUiNode>()
         val nodeRegex = Regex("""<node\s+([^>]+?)/?>""")

@@ -33,10 +33,14 @@
 -dontwarn rikka.shizuku.**
 -dontwarn moe.shizuku.**
 
-# Keep LibSU & HiddenApiBypass
+# Keep LibSU, HiddenApiBypass, Oboe, WorkManager & LibXposed
 -keep class com.jarvis.assistant.privilege.JarvisRootService { *; }
+-keep class com.jarvis.assistant.audio.OboeAudioEngine { *; }
+-keep class com.jarvis.assistant.work.** { *; }
+-keep class com.jarvis.assistant.xposed.** { *; }
 -keep class com.topjohnwu.superuser.** { *; }
 -keep class org.lsposed.hiddenapibypass.** { *; }
+-dontwarn io.github.libxposed.**
 
 # Keep ObjectBox entities and vector indexes
 -keep class * extends io.objectbox.EntityInfo { *; }

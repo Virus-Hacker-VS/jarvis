@@ -44,13 +44,16 @@ object UnifiedAiHub {
         val liteRt = LiteRtRuntime.diagnosticSummary(context)
         val mp = MediaPipeLlmEngine.statusSummary(context)
         val uia = UiAutomatorBridge.sdkVersionSummary()
+        val oboe = com.jarvis.assistant.audio.OboeAudioEngine.probeHardwareSummary()
+        val hiddenApi = com.jarvis.assistant.privilege.HiddenApiHelper.diagnosticStatus()
 
         return buildString {
             appendLine("JARVIS Next-Gen Engine Stack:")
             appendLine("• AI Frameworks: Google GenAI SDK 2.9, Koog 1.4, LangChain4j 1.25, LangGraph4j 1.9")
             appendLine("• Offline AI: $mp | $liteRt")
             appendLine("• Vision: OpenCV 5.1 (native=$openCv) + ML Kit Text Recognition 16")
-            appendLine("• Automation: $uia | LibSU+HiddenApiBypass ($priv)")
+            appendLine("• Audio: $oboe | Silero VAD Gate 2.0.10")
+            appendLine("• Automation: $uia | LibSU + $hiddenApi ($priv) | LibXposed API 102 | WorkManager 2.12")
             appendLine("• Memory & Net: Ktor 3.3 + Kotlinx Serialization + Room 2.8.5 + ObjectBox Vector DB ($vectorCount vectors)")
         }.trim()
     }

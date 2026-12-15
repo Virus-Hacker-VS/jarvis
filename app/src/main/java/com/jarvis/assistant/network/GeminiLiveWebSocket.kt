@@ -983,10 +983,26 @@ class GeminiLiveWebSocket(
                         // 43. ai_stack_diagnostics
                         put(JSONObject().apply {
                             put("name", "ai_stack_diagnostics")
-                            put("description", "Returns real live runtime diagnostics for JARVIS AI SDKs, LiteRT accelerators, MediaPipe offline LLM, OpenCV, ML Kit OCR, UIAutomator 2.4, LibSU root/Shizuku, and ObjectBox Vector DB.")
+                            put("description", "Returns real live runtime diagnostics for JARVIS AI SDKs, LiteRT accelerators, MediaPipe offline LLM, OpenCV, ML Kit OCR, Oboe audio hardware, Silero VAD, WorkManager, UIAutomator 2.4, LibSU root/Shizuku, and ObjectBox Vector DB.")
                             put("parameters", JSONObject().apply {
                                 put("type", "OBJECT")
                                 put("properties", JSONObject())
+                            })
+                        })
+
+                        // 44. schedule_delayed_task
+                        put(JSONObject().apply {
+                            put("name", "schedule_delayed_task")
+                            put("description", "Schedules an OS-guaranteed background WorkManager reminder or delayed device command that survives Doze mode and app termination.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("title", JSONObject().apply { put("type", "STRING"); put("description", "Short notification title.") })
+                                    put("message", JSONObject().apply { put("type", "STRING"); put("description", "Reminder message text.") })
+                                    put("delay_minutes", JSONObject().apply { put("type", "INTEGER"); put("description", "Minutes from now before running (minimum 1).") })
+                                    put("shell_command", JSONObject().apply { put("type", "STRING"); put("description", "Optional privileged shell command to run when the timer triggers.") })
+                                })
+                                put("required", JSONArray().put("message").put("delay_minutes"))
                             })
                         })
 

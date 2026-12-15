@@ -12,6 +12,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,6 +29,9 @@ class AudioRecorder(
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         // Ultra-low latency 20ms chunk: 16000 samples/sec * 0.02s * 2 bytes/sample = 640 bytes
         const val CHUNK_SIZE_BYTES = 640
+
+        private val _isUserSpeechActive = MutableStateFlow(false)
+        val isUserSpeechActive: StateFlow<Boolean> = _isUserSpeechActive.asStateFlow()
     }
 
     private var audioRecord: AudioRecord? = null
@@ -110,6 +116,9 @@ class AudioRecorder(
                 } catch (_: Throwable) {
                     null
                 }
+                val vadSpeechGate = runCatching {
+                    VadSpeechGate(com.jarvis.assistant.JarvisApp.instance)
+                }.getOrNull()
                 val buffer = ByteArray(CHUNK_SIZE_BYTES)
                 var currentRecord: AudioRecord? = record
                 try {
@@ -137,6 +146,12 @@ class AudioRecorder(
                                             buffer.copyOf(readBytes)
                                         }
                                         val freq = AudioUtils.analyzeFrequency(cleanBytes, cleanBytes.size, SAMPLE_RATE)
+                                        vadSpeechGate?.let { gate ->
+                                            val speaking = gate.processPcm16(cleanBytes)
+                                            if (_isUserSpeechActive.value != speaking) {
+                                                _isUserSpeechActive.value = speaking
+                                            }
+                                        }
                                         onAudioChunk(cleanBytes, freq.amplitude, freq)
                                     } else {
                                         onAudioChunk(ByteArray(0), 0f, AudioFrequencyData())
@@ -186,6 +201,10 @@ class AudioRecorder(
                         }
                     }
                 } finally {
+                    _isUserSpeechActive.value = false
+                    try {
+                        vadSpeechGate?.close()
+                    } catch (_: Throwable) {}
                     try {
                         onlineDenoiser?.release()
                     } catch (_: Throwable) {}

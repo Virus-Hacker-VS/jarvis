@@ -54,6 +54,15 @@ class NextGenStackUnitTest {
     }
 
     @Test
+    fun `structured OCR hint extraction extracts otp urls and emails`() {
+        val sample = "Login OTP 482910 for user@example.com at https://jarvis.local/verify."
+        val hints = com.jarvis.assistant.vision.ScreenVisionEngine.extractStructuredHints(sample)
+        assertEquals(listOf("https://jarvis.local/verify"), hints.urls)
+        assertEquals(listOf("user@example.com"), hints.emails)
+        assertEquals(listOf("482910"), hints.otps)
+    }
+
+    @Test
     fun `all required AI, Vision, Automation and Memory SDK classes resolve`() {
         val requiredClasses = listOf(
             "com.google.genai.Client",
@@ -70,10 +79,13 @@ class NextGenStackUnitTest {
             "io.ktor.client.HttpClient",
             "kotlinx.serialization.json.Json",
             "androidx.room.RoomDatabase",
-            "io.objectbox.annotation.HnswIndex"
+            "io.objectbox.annotation.HnswIndex",
+            "com.konovalov.vad.silero.VadSilero",
+            "androidx.work.WorkManager"
         )
         requiredClasses.forEach { fqcn ->
             Class.forName(fqcn, false, this::class.java.classLoader)
         }
+        assertEquals(1024, com.jarvis.assistant.audio.VadSpeechGate.FRAME_BYTES_512)
     }
 }

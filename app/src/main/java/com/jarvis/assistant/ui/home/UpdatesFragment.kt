@@ -247,6 +247,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Core Stack v2.2", "Oboe Native Audio • WorkManager • Silero VAD • LibXposed", "Upgraded sound effects to C++ Oboe low-latency AAudio/OpenSLES, added Doze-safe WorkManager maintenance & scheduled reminders, live Silero VAD speech gating, LibXposed API 102 FLAG_SECURE hook module, plus structured ML Kit OCR extraction & UIAutomator 2.4 scrolling."),
             FeatureNotice("Core Stack Upgrade", "Launcher Removed • Next-Gen AI & Accessibility Engine", "Removed the home launcher completely to focus 100% on pure JARVIS intelligence: Google GenAI SDK, JetBrains Koog, LangChain4j, LangGraph4j, MediaPipe GenAI, LiteRT, ML Kit OCR, OpenCV 5.1, UIAutomator 2.4, LibSU RootService, HiddenApiBypass, Ktor, Room 2.8.5 & ObjectBox Vector DB."),
             FeatureNotice("Updater & Logs", "Background Delta Updates + Crash Logger", "Smart BSDIFF40 delta patches, persistent DownloadManager resume across app closes, and automatic crash/native-exit log capture."),
             FeatureNotice("Auto-Reply", "Real Natural AI Replies", "Reads full notification threads and prepares natural human replies in the sender's language instead of hardcoded templates."),

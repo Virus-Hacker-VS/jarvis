@@ -36,6 +36,11 @@ object JarvisSoundEffects {
     private fun playPcm(pcmData: ByteArray) {
         Thread {
             try {
+                // Fast zero-lag native Oboe low-latency AAudio path
+                if (OboeAudioEngine.playPcm16Mono(pcmData, SAMPLE_RATE)) {
+                    return@Thread
+                }
+
                 val attributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
