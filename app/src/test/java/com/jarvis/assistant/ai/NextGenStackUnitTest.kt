@@ -88,4 +88,16 @@ class NextGenStackUnitTest {
         }
         assertEquals(1024, com.jarvis.assistant.audio.VadSpeechGate.FRAME_BYTES_512)
     }
+
+    @Test
+    fun `signer comparison detects package conflicts accurately`() {
+        val certA = "D1:F7:D4:5A:9A:41:53:D3:BD:16:59:A0:2E:C6:E7:72:11:DE:EF:D2:A4:4B:48:08:68:77:80:63:70:8B:31:D1"
+        val certANormalized = "d1f7d45a9a4153d3bd1659a02ec6e77211deefd2a44b480868778063708b31d1"
+        val certB = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+
+        assertTrue(!com.jarvis.assistant.util.AppUpdateManager.haveDisjointSigners(listOf(certA), listOf(certANormalized)))
+        assertTrue(com.jarvis.assistant.util.AppUpdateManager.haveDisjointSigners(listOf(certA), listOf(certB)))
+        assertTrue(!com.jarvis.assistant.util.AppUpdateManager.haveDisjointSigners(emptyList(), listOf(certB)))
+        assertTrue(!com.jarvis.assistant.util.AppUpdateManager.haveDisjointSigners(listOf(certA), emptyList()))
+    }
 }

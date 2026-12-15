@@ -21,6 +21,7 @@ buildOutputCleanup/
 local.properties
 *.jks
 *.keystore
+!app/debug.keystore
 .env
 .env.*
 !.env.example

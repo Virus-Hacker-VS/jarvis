@@ -796,7 +796,9 @@ class MainActivity : AppCompatActivity() {
                     .setPositiveButton(if (dlState is com.jarvis.assistant.util.UpdateDownloadState.ReadyToInstall) "Install Now" else "Update Now") { _, _ ->
                         selectPage(TAB_UPDATES)
                         if (dlState is com.jarvis.assistant.util.UpdateDownloadState.ReadyToInstall) {
-                            com.jarvis.assistant.util.AppUpdateManager.launchApkInstaller(this@MainActivity, dlState.apkFile)
+                            installUpdateApkOrResolveConflict(this@MainActivity, dlState.apkFile) {
+                                selectPage(TAB_MEMORY)
+                            }
                         } else {
                             com.jarvis.assistant.util.AppUpdateManager.startOrResumeUpdate(this@MainActivity, info)
                             showMessage("Update download started in background…")

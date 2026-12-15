@@ -27,6 +27,52 @@ import com.jarvis.assistant.util.ThemeManager
 import com.jarvis.assistant.util.UpdateDownloadState
 import kotlinx.coroutines.launch
 
+/**
+ * Checks signing certificate compatibility before opening Android's PackageInstaller.
+ * If the installed JARVIS build used a different keystore, copies the update APK to
+ * public Downloads/JARVIS/ first and guides the user through backup + clean reinstall so
+ * future updates install seamlessly in-place.
+ */
+internal fun installUpdateApkOrResolveConflict(
+    context: Context,
+    apkFile: java.io.File,
+    onOpenMemoryBackup: () -> Unit
+) {
+    if (AppUpdateManager.hasSigningConflict(context, apkFile)) {
+        val savedLocation = AppUpdateManager.exportApkToPublicDownloads(context, apkFile)
+        val savedNote = if (savedLocation != null) {
+            "\n\nAPK safe jagah save kar di gayi hai: $savedLocation\nUninstall ke baad Files app -> Downloads -> JARVIS se direct install karein."
+        } else {
+            "\n\nUninstall se pehle Yaadein backup zaroor bana lein, phir naya APK install karein."
+        }
+        MaterialAlertDialogBuilder(context)
+            .setTitle("Package Signature Alag Hai")
+            .setMessage(
+                "Installed JARVIS app aur naye update ka signing key alag hai — direct install karne par Android 'package conflicts with an existing package' error dega.\n\n" +
+                    "Ab permanent fixed keystore lag gaya hai: sirf ek baar clean reinstall ke baad aage ke saare updates bina conflict ke direct install honge." +
+                    savedNote
+            )
+            .setPositiveButton("Clean Reinstall (Uninstall)") { _, _ ->
+                AppUpdateManager.launchUninstallCurrentPackage(context)
+            }
+            .setNeutralButton("Backup Yaadein First") { _, _ ->
+                onOpenMemoryBackup()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        return
+    }
+
+    val started = AppUpdateManager.launchApkInstaller(context, apkFile)
+    if (!started) {
+        Toast.makeText(
+            context,
+            "Allow 'Install unknown apps' for JARVIS, then tap Install again.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
 class UpdatesFragment : Fragment() {
 
     private var _binding: FragmentUpdatesBinding? = null
@@ -122,13 +168,8 @@ class UpdatesFragment : Fragment() {
     }
 
     private fun launchInstaller(apkFile: java.io.File) {
-        val started = AppUpdateManager.launchApkInstaller(requireContext(), apkFile)
-        if (!started) {
-            Toast.makeText(
-                requireContext(),
-                "Allow 'Install unknown apps' for JARVIS, then tap Install again.",
-                Toast.LENGTH_LONG
-            ).show()
+        installUpdateApkOrResolveConflict(requireContext(), apkFile) {
+            (activity as? MainActivity)?.selectPage(MainActivity.TAB_MEMORY)
         }
     }
 
@@ -247,6 +288,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Package Signing Fix v2.2.1", "Fixed Keystore • Pre-Install Conflict Guard", "Bundled permanent app/debug.keystore across local & CI builds so every update shares one signing certificate. Detects older key mismatches before install, saves the APK safely to Downloads/JARVIS, and guides clean one-time reinstall."),
             FeatureNotice("Core Stack v2.2", "Oboe Native Audio • WorkManager • Silero VAD • LibXposed", "Upgraded sound effects to C++ Oboe low-latency AAudio/OpenSLES, added Doze-safe WorkManager maintenance & scheduled reminders, live Silero VAD speech gating, LibXposed API 102 FLAG_SECURE hook module, plus structured ML Kit OCR extraction & UIAutomator 2.4 scrolling."),
             FeatureNotice("Core Stack Upgrade", "Launcher Removed • Next-Gen AI & Accessibility Engine", "Removed the home launcher completely to focus 100% on pure JARVIS intelligence: Google GenAI SDK, JetBrains Koog, LangChain4j, LangGraph4j, MediaPipe GenAI, LiteRT, ML Kit OCR, OpenCV 5.1, UIAutomator 2.4, LibSU RootService, HiddenApiBypass, Ktor, Room 2.8.5 & ObjectBox Vector DB."),
             FeatureNotice("Updater & Logs", "Background Delta Updates + Crash Logger", "Smart BSDIFF40 delta patches, persistent DownloadManager resume across app closes, and automatic crash/native-exit log capture."),

@@ -1,15 +1,19 @@
 package com.jarvis.assistant.util
 
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.jarvis.assistant.BuildConfig
+import com.jarvis.assistant.security.AppIdentityVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +29,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -559,6 +564,93 @@ object AppUpdateManager {
         }
         context.startActivity(installIntent)
         return true
+    }
+
+    /**
+     * Checks whether [apkFile] is signed with a different certificate than the
+     * currently installed JARVIS app, which would cause Android PackageInstaller
+     * to fail with "App not installed as package conflicts with an existing package".
+     */
+    fun hasSigningConflict(context: Context, apkFile: File): Boolean {
+        if (!apkFile.exists()) return false
+        val installed = AppIdentityVerifier.currentSignerSha256(context)
+        val incoming = extractApkSignerSha256(context, apkFile)
+        return haveDisjointSigners(installed, incoming)
+    }
+
+    fun haveDisjointSigners(installedSigners: List<String>, incomingSigners: List<String>): Boolean {
+        val normalize: (String) -> String = { it.trim().lowercase(Locale.ROOT).replace(":", "") }
+        val installedNorm = installedSigners.map(normalize).filter { it.isNotBlank() }.toSet()
+        val incomingNorm = incomingSigners.map(normalize).filter { it.isNotBlank() }.toSet()
+        if (installedNorm.isEmpty() || incomingNorm.isEmpty()) return false
+        return installedNorm.intersect(incomingNorm).isEmpty()
+    }
+
+    @Suppress("DEPRECATION")
+    fun extractApkSignerSha256(context: Context, apkFile: File): List<String> = runCatching {
+        val pm = context.packageManager
+        val rawSigners = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val info = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            val signingInfo = info?.signingInfo
+            if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory?.takeIf { it.isNotEmpty() }
+                    ?: signingInfo?.apkContentsSigners
+            }
+        } else {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)?.signatures
+        } ?: return@runCatching emptyList()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        rawSigners.map { sig ->
+            md.digest(sig.toByteArray()).joinToString(":") { "%02X".format(it) }
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Copies the verified update APK to public Downloads/JARVIS/ so it survives
+     * uninstalling a conflicting older build cleanly.
+     */
+    fun exportApkToPublicDownloads(context: Context, apkFile: File): String? = runCatching {
+        if (!apkFile.exists()) return@runCatching null
+        val fileName = if (apkFile.name.startsWith("JARVIS", ignoreCase = true)) {
+            apkFile.name
+        } else {
+            "JARVIS-${apkFile.name}"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/JARVIS")
+            }
+            val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return@runCatching null
+            resolver.openOutputStream(destUri)?.use { out ->
+                apkFile.inputStream().use { input -> input.copyTo(out) }
+            } ?: return@runCatching null
+            "Downloads/JARVIS/$fileName"
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "JARVIS"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, fileName)
+            apkFile.copyTo(outFile, overwrite = true)
+            outFile.absolutePath
+        }
+    }.getOrNull()
+
+    fun launchUninstallCurrentPackage(context: Context) {
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 
     fun formatMb(bytes: Long): String {
