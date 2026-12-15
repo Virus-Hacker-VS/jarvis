@@ -2,6 +2,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import urllib.request
 
@@ -45,6 +46,10 @@ def build_patch(pair: tuple[str, str, str], by_name: dict[str, str]) -> str | No
 
 
 def main() -> None:
+    if not shutil.which("bsdiff"):
+        print("bsdiff binary not available; skipping delta patches.")
+        return
+
     token = os.environ["GH_TOKEN"]
     repo = os.environ["GITHUB_REPOSITORY"]
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}

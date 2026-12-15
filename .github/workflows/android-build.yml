@@ -35,7 +35,11 @@ jobs:
           cache-read-only: false
 
       - name: Install bsdiff for delta updates
-        run: sudo apt-get update && sudo apt-get install -y bsdiff
+        run: |
+          if ! command -v bsdiff >/dev/null 2>&1; then
+            sudo apt-get update -o Acquire::Retries=3 || true
+            sudo apt-get install -y --fix-missing bsdiff || true
+          fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
