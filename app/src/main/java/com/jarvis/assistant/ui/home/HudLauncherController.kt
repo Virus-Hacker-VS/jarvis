@@ -1,15 +1,22 @@
 package com.jarvis.assistant.ui.home
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
 import android.provider.MediaStore
+import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -19,6 +26,8 @@ import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -28,6 +37,8 @@ import com.jarvis.assistant.data.model.GeminiConstants
 import com.jarvis.assistant.databinding.ViewHudLauncherBinding
 import com.jarvis.assistant.ui.browser.BrowserActivity
 import com.jarvis.assistant.ui.permission.PermissionActivity
+import com.jarvis.assistant.ui.settings.ThemeSelectionBottomSheet
+import com.jarvis.assistant.ui.voice.VoiceEnrollmentActivity
 import com.jarvis.assistant.ui.widget.HudNodeFrameView
 import com.jarvis.assistant.ui.widget.HudReactorRingView
 import java.text.SimpleDateFormat
@@ -49,6 +60,11 @@ class HudLauncherController(
     private var clockRunning = false
     private val clockHandler = Handler(Looper.getMainLooper())
     private val slotViews = mutableListOf<SlotHolder>()
+    private var lastBatteryTempC: Float = 0f
+    private var lastNetSampleAt: Long = 0L
+    private var lastNetBytes: Long = -1L
+    private var torchEnabled = false
+    private var cachedInstalledAppsCount: Int = -1
 
     private data class SlotSpec(
         val index: Int,
@@ -68,7 +84,8 @@ class HudLauncherController(
         override fun run() {
             if (!clockRunning) return
             updateClock()
-            clockHandler.postDelayed(this, 10_000L)
+            updateSystemTelemetry()
+            clockHandler.postDelayed(this, 3_000L)
         }
     }
 
@@ -121,6 +138,7 @@ class HudLauncherController(
     fun setup() {
         setupCoreInteractions()
         setupSearchAndQuickPills()
+        setupTelemetryAndCornerControls()
         buildOrbitNodes()
         setupSwipeToAppDrawer()
         binding.hudRadialLauncher.onOrbitSpinListener = { angleDeg, deltaDeg ->
@@ -151,6 +169,7 @@ class HudLauncherController(
             if (isGold) R.drawable.bg_hud_gold_screen else R.drawable.bg_hud_red_screen
         )
 
+        binding.hudRadialLauncher.isGoldTheme = isGold
         binding.hudReactorRing.setHudStyle(
             if (isGold) HudReactorRingView.HudStyle.GOLD else HudReactorRingView.HudStyle.CRIMSON
         )
@@ -165,10 +184,30 @@ class HudLauncherController(
         binding.tvHudGoldWeekday.visibility = if (isGold) View.VISIBLE else View.GONE
         binding.hudGoldTelemetryCard.visibility = if (isGold) View.VISIBLE else View.GONE
         binding.hudGoldStatusRow.visibility = if (isGold) View.VISIBLE else View.GONE
+        binding.hudRedQuickModes.visibility = if (isGold) View.GONE else View.VISIBLE
         binding.ivHudFooterChevrons.visibility = if (isGold) View.VISIBLE else View.GONE
 
         binding.hudRedTelemetryCard.visibility = if (isGold) View.GONE else View.VISIBLE
         binding.tvHudRedNameplate.visibility = if (isGold) View.GONE else View.VISIBLE
+
+        val chipBgRes = if (isGold) R.drawable.bg_hud_gold_search else R.drawable.bg_hud_red_pill
+        val chipTextColor = Color.parseColor(if (isGold) "#F2C65A" else "#FFDAD8")
+        listOf(
+            binding.tvTelemetryRam,
+            binding.tvTelemetryNet,
+            binding.tvTelemetryTemp,
+            binding.btnTelemetryTorch,
+            binding.btnCornerTheme,
+            binding.btnCornerUpdates,
+            binding.btnCornerVoice,
+            binding.btnCornerApps
+        ).forEach { chip ->
+            chip.setBackgroundResource(chipBgRes)
+            chip.setTextColor(chipTextColor)
+        }
+        binding.hudRecentAppsBar.setBackgroundResource(
+            if (isGold) R.drawable.bg_hud_gold_panel else R.drawable.bg_hud_red_panel
+        )
 
         binding.tvHudCoreClock.visibility = if (isGold) View.VISIBLE else View.GONE
         binding.tvHudCoreAmPm.visibility = if (isGold) View.VISIBLE else View.GONE
@@ -188,15 +227,19 @@ class HudLauncherController(
         binding.tvHudFooterBrand.setTextColor(Color.parseColor(if (isGold) "#F2C65A" else "#FF8A82"))
 
         refreshOrbitNodeStyles()
+        renderRecentAppsStrip()
+        updateSystemTelemetry()
         updateClock()
         binding.hudRadialLauncher.animateOrbitEntrance()
     }
 
     fun startClock() {
+        renderRecentAppsStrip()
+        updateSystemTelemetry()
         if (clockRunning) return
         clockRunning = true
         updateClock()
-        clockHandler.postDelayed(clockTick, 10_000L)
+        clockHandler.postDelayed(clockTick, 3_000L)
         binding.hudReactorRing.resumeRendering()
     }
 
@@ -253,10 +296,12 @@ class HudLauncherController(
         binding.tvHudGoldDetails.text = details
     }
 
-    fun updateBattery(percent: Int) {
+    fun updateBattery(percent: Int, tempC: Float = 0f) {
+        if (tempC > 0f) lastBatteryTempC = tempC
         val pctText = if (percent in 0..100) "$percent%" else "--%"
         binding.tvHudRedBattery.text = "Battery $pctText"
         binding.tvHudGoldBattery.text = pctText
+        updateTempChip()
     }
 
     fun updateStatus(statusLabel: String, isActive: Boolean, personaKey: String) {
@@ -299,6 +344,10 @@ class HudLauncherController(
         binding.btnHudGoldRemind.setOnClickListener { mainActivity()?.selectPage(MainActivity.TAB_MEMORY) }
         binding.btnHudGoldApps.setOnClickListener { mainActivity()?.openAppDrawer() }
         binding.btnHudGoldVision.setOnClickListener { mainActivity()?.selectPage(MainActivity.TAB_SCAN) }
+        binding.btnHudRedScan.setOnClickListener { mainActivity()?.selectPage(MainActivity.TAB_SCAN) }
+        binding.btnHudRedChat.setOnClickListener { mainActivity()?.selectPage(MainActivity.TAB_CHAT) }
+        binding.btnHudRedMemory.setOnClickListener { mainActivity()?.selectPage(MainActivity.TAB_MEMORY) }
+        binding.btnHudRedSettings.setOnClickListener { mainActivity()?.selectPage(MainActivity.TAB_SETTINGS) }
 
         binding.btnHudSearchApps.setOnClickListener {
             val q = binding.etHudSearch.text?.toString()?.trim()
@@ -518,6 +567,231 @@ class HudLauncherController(
             } catch (_: Throwable) {
             }
             Toast.makeText(context, "$label app nahi mila", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setupTelemetryAndCornerControls() {
+        binding.btnTelemetryTorch.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            toggleTorch()
+        }
+        binding.btnCornerTheme.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            runCatching {
+                ThemeSelectionBottomSheet.newInstance()
+                    .show(fragment.parentFragmentManager, ThemeSelectionBottomSheet.TAG)
+            }
+        }
+        binding.btnCornerUpdates.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            mainActivity()?.selectPage(MainActivity.TAB_UPDATES)
+        }
+        binding.btnCornerVoice.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            context.startActivity(Intent(context, VoiceEnrollmentActivity::class.java))
+        }
+        binding.btnCornerApps.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            mainActivity()?.openAppDrawer()
+        }
+        binding.hudRecentAppsBar.setOnLongClickListener {
+            mainActivity()?.openAppDrawer()
+            true
+        }
+    }
+
+    private fun updateSystemTelemetry() {
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val mi = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(mi)
+                if (mi.totalMem > 0L) {
+                    val usedPct = (((mi.totalMem - mi.availMem) * 100L) / mi.totalMem).toInt().coerceIn(0, 100)
+                    binding.tvTelemetryRam.text = "RAM $usedPct%"
+                }
+            }
+        }
+
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            val netLabel = when {
+                caps == null -> "OFF"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "5G/4G"
+                else -> "NET"
+            }
+            val now = System.currentTimeMillis()
+            val rx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+            val tx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+            val total = rx + tx
+            var rateText = ""
+            if (lastNetBytes >= 0L && now > lastNetSampleAt) {
+                val dtSec = (now - lastNetSampleAt) / 1000.0
+                val bytesPerSec = ((total - lastNetBytes).coerceAtLeast(0L)) / dtSec
+                rateText = when {
+                    bytesPerSec >= 1_048_576 -> String.format(Locale.US, " %.1fM", bytesPerSec / 1_048_576.0)
+                    bytesPerSec >= 1024 -> String.format(Locale.US, " %.0fK", bytesPerSec / 1024.0)
+                    else -> ""
+                }
+            }
+            lastNetSampleAt = now
+            lastNetBytes = total
+            binding.tvTelemetryNet.text = "$netLabel$rateText"
+        }
+
+        updateTempChip()
+
+        val voiceActive = preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile()
+        binding.btnCornerVoice.text = if (voiceActive) "VOICE ON" else "VOICE ID"
+        if (cachedInstalledAppsCount > 0) {
+            binding.btnCornerApps.text = "APPS $cachedInstalledAppsCount"
+        }
+    }
+
+    private fun updateTempChip() {
+        binding.tvTelemetryTemp.text = if (lastBatteryTempC > 1f) {
+            String.format(Locale.US, "%.0f°C", lastBatteryTempC)
+        } else {
+            "LIVE"
+        }
+    }
+
+    private fun toggleTorch() {
+        try {
+            val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            val backCameraId = camMgr.cameraIdList.firstOrNull { id ->
+                val chars = camMgr.getCameraCharacteristics(id)
+                chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                    chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: camMgr.cameraIdList.firstOrNull { id ->
+                camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (backCameraId == null) {
+                Toast.makeText(context, "Flashlight unavailable", Toast.LENGTH_SHORT).show()
+                return
+            }
+            torchEnabled = !torchEnabled
+            camMgr.setTorchMode(backCameraId, torchEnabled)
+            binding.btnTelemetryTorch.text = if (torchEnabled) "TORCH ON" else "TORCH OFF"
+            val isGold = currentHudTheme == "hud_gold"
+            binding.btnTelemetryTorch.setTextColor(
+                Color.parseColor(
+                    when {
+                        torchEnabled -> "#34D399"
+                        isGold -> "#F2C65A"
+                        else -> "#FFACA6"
+                    }
+                )
+            )
+        } catch (t: Throwable) {
+            torchEnabled = false
+            binding.btnTelemetryTorch.text = "TORCH OFF"
+            Toast.makeText(context, "Torch error: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun renderRecentAppsStrip() {
+        val bar = binding.hudRecentAppsBar
+        bar.removeAllViews()
+        val pm = context.packageManager
+        val isGold = currentHudTheme == "hud_gold"
+        val labelColor = Color.parseColor(if (isGold) "#FFE5A3" else "#FFDAD8")
+
+        val candidates = linkedSetOf<String>()
+        candidates.addAll(preferences.getRecentApps(8))
+        listOf(
+            "com.whatsapp",
+            "com.google.android.youtube",
+            "com.android.chrome",
+            "com.instagram.android",
+            "com.google.android.gm",
+            "com.spotify.music"
+        ).forEach { candidates.add(it) }
+
+        val resolvedApps = mutableListOf<Triple<String, String, android.graphics.drawable.Drawable>>()
+        for (pkg in candidates) {
+            if (pkg == context.packageName) continue
+            val launch = pm.getLaunchIntentForPackage(pkg) ?: continue
+            val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: continue
+            val label = pm.getApplicationLabel(info).toString()
+            val icon = runCatching { pm.getApplicationIcon(info) }.getOrNull() ?: continue
+            if (launch.component != null || launch.`package` != null) {
+                resolvedApps.add(Triple(pkg, label, icon))
+            }
+            if (resolvedApps.size >= 5) break
+        }
+
+        if (resolvedApps.size < 5 || cachedInstalledAppsCount < 0) {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val all = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+            val unique = all.mapNotNull { it.activityInfo?.packageName }
+                .filter { it != context.packageName }
+                .distinct()
+            cachedInstalledAppsCount = unique.size
+            binding.btnCornerApps.text = "APPS $cachedInstalledAppsCount"
+
+            for (pkg in unique) {
+                if (resolvedApps.size >= 5) break
+                if (resolvedApps.any { it.first == pkg }) continue
+                val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: continue
+                val label = pm.getApplicationLabel(info).toString()
+                val icon = runCatching { pm.getApplicationIcon(info) }.getOrNull() ?: continue
+                resolvedApps.add(Triple(pkg, label, icon))
+            }
+        }
+
+        val iconSize = dp(28)
+        resolvedApps.forEach { (pkg, label, iconDrawable) ->
+            val item = LinearLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+            }
+            val iv = ImageView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(iconDrawable)
+            }
+            val tv = TextView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2) }
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                text = label
+                textSize = 9.5f
+                setTextColor(labelColor)
+            }
+            item.addView(iv)
+            item.addView(tv)
+            item.setOnClickListener { v ->
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(70L).withEndAction {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(150L).start()
+                }.start()
+                pm.getLaunchIntentForPackage(pkg)?.let { launch ->
+                    runCatching {
+                        preferences.recordAppLaunch(pkg)
+                        context.startActivity(launch)
+                    }
+                }
+            }
+            item.setOnLongClickListener {
+                mainActivity()?.openAppDrawer()
+                true
+            }
+            bar.addView(item)
         }
     }
 

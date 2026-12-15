@@ -5,8 +5,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -50,7 +52,123 @@ class RadialLauncherView @JvmOverloads constructor(
 
     var onOrbitSpinListener: ((angleDeg: Float, deltaDeg: Float) -> Unit)? = null
 
+    var isGoldTheme: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private val touchSlopPx: Float by lazy { dp(10f) }
+
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val dashedTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(dp(6f), dp(8f)), 0f)
+    }
+    private val tetherPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val apexPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val orbitRect = RectF()
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        drawOrbitHudBackdrop(canvas)
+        super.dispatchDraw(canvas)
+    }
+
+    private fun drawOrbitHudBackdrop(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f
+        val size = min(w, h)
+        if (size <= 0f) return
+
+        val orbitRadius = size * orbitRadiusFraction
+        val coreEdge = size * 0.31f
+        val accentHex = if (isGoldTheme) Color.rgb(242, 198, 90) else Color.rgb(255, 75, 62)
+        val secondaryHex = if (isGoldTheme) Color.rgb(72, 206, 255) else Color.rgb(255, 165, 152)
+
+        // Outer dashed orbital rail track
+        dashedTrackPaint.color = Color.argb(95, Color.red(accentHex), Color.green(accentHex), Color.blue(accentHex))
+        dashedTrackPaint.strokeWidth = dp(1.4f)
+        orbitRect.set(cx - orbitRadius, cy - orbitRadius, cx + orbitRadius, cy + orbitRadius)
+        canvas.drawArc(orbitRect, -orbitOffsetDeg * 0.35f, 360f, false, dashedTrackPaint)
+
+        // Outer calibration perimeter ring
+        val outerPerimeter = orbitRadius + dp(33f)
+        trackPaint.color = Color.argb(55, Color.red(secondaryHex), Color.green(secondaryHex), Color.blue(secondaryHex))
+        trackPaint.strokeWidth = dp(1.0f)
+        canvas.drawCircle(cx, cy, outerPerimeter, trackPaint)
+
+        // Compass cardinal micro ticks on perimeter ring
+        for (i in 0 until 24) {
+            val deg = i * 15.0 + orbitOffsetDeg * 0.25
+            val rad = Math.toRadians(deg)
+            val isMajor = i % 6 == 0
+            trackPaint.color = if (isMajor) {
+                Color.argb(170, Color.red(accentHex), Color.green(accentHex), Color.blue(accentHex))
+            } else {
+                Color.argb(70, Color.red(secondaryHex), Color.green(secondaryHex), Color.blue(secondaryHex))
+            }
+            trackPaint.strokeWidth = if (isMajor) dp(1.8f) else dp(1.0f)
+            val rIn = outerPerimeter - (if (isMajor) dp(6f) else dp(3f))
+            canvas.drawLine(
+                cx + cos(rad).toFloat() * rIn,
+                cy + sin(rad).toFloat() * rIn,
+                cx + cos(rad).toFloat() * outerPerimeter,
+                cy + sin(rad).toFloat() * outerPerimeter,
+                trackPaint
+            )
+        }
+
+        // Dynamic glowing radial tether lines connecting center reactor to each orbit node
+        val nodes = orbitChildren()
+        if (nodes.isNotEmpty()) {
+            val startAngleDeg = -90.0 + orbitOffsetDeg
+            val stepDeg = 360.0 / nodes.size
+            tetherPaint.strokeWidth = dp(1.1f)
+            nodes.forEachIndexed { index, _ ->
+                val deg = (startAngleDeg + index * stepDeg).toFloat()
+                val rad = Math.toRadians(deg.toDouble())
+                val normDelta = abs(shortestAngleDelta(deg, -90f))
+                val apexAlpha = if (normDelta < 28f) 145 else 68
+                tetherPaint.color = Color.argb(
+                    apexAlpha,
+                    Color.red(secondaryHex),
+                    Color.green(secondaryHex),
+                    Color.blue(secondaryHex)
+                )
+                val endR = orbitRadius - dp(26f)
+                if (endR > coreEdge) {
+                    canvas.drawLine(
+                        cx + cos(rad).toFloat() * coreEdge,
+                        cy + sin(rad).toFloat() * coreEdge,
+                        cx + cos(rad).toFloat() * endR,
+                        cy + sin(rad).toFloat() * endR,
+                        tetherPaint
+                    )
+                }
+            }
+        }
+
+        // 12 o'clock apex targeting reticle bracket
+        val apexY = cy - outerPerimeter - dp(4f)
+        apexPaint.color = Color.argb(215, Color.red(accentHex), Color.green(accentHex), Color.blue(accentHex))
+        apexPaint.strokeWidth = dp(2.0f)
+        canvas.drawLine(cx - dp(8f), apexY, cx, apexY - dp(5f), apexPaint)
+        canvas.drawLine(cx, apexY - dp(5f), cx + dp(8f), apexY, apexPaint)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -229,6 +347,7 @@ class RadialLauncherView @JvmOverloads constructor(
         if (deltaDeg == 0f) return
         orbitOffsetDeg = (orbitOffsetDeg + deltaDeg) % 3600f
         repositionOrbitNodes()
+        invalidate()
         onOrbitSpinListener?.invoke(orbitOffsetDeg, deltaDeg)
 
         if (emitHaptic) {
@@ -316,6 +435,7 @@ class RadialLauncherView @JvmOverloads constructor(
                 val clampedAlpha = (t * 1.25f).coerceIn(0f, 1f)
                 orbitOffsetDeg = baseOffset + spinInDeg * (1f - t)
                 repositionOrbitNodes(radiusMultiplier = 0.42f + 0.58f * t)
+                invalidate()
                 nodes.forEach { child ->
                     val s = (0.35f + 0.65f * t).coerceIn(0.35f, 1.15f)
                     child.alpha = clampedAlpha

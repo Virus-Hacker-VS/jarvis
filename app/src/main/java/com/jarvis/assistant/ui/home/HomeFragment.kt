@@ -455,8 +455,9 @@ class HomeFragment : Fragment() {
             level >= 0 && scale > 0 -> level * 100 / scale
             else -> batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         }
+        val tempTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         binding.tvBatteryPercent.text = if (percent in 0..100) "$percent%" else "--%"
-        hudController?.updateBattery(percent)
+        hudController?.updateBattery(percent, tempTenths / 10f)
 
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         binding.tvBatteryStatus.text = when (status) {

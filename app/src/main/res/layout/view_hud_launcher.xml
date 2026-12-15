@@ -320,87 +320,380 @@
         app:barrierDirection="bottom"
         app:constraint_referenced_ids="tvHudRedNameplate,hudGoldTelemetryCard" />
 
-    <!-- Centerpiece: Arc-Reactor Core + Radial App Launcher Orbit -->
-    <com.jarvis.assistant.ui.widget.RadialLauncherView
-        android:id="@+id/hudRadialLauncher"
+    <!-- Live System Telemetry Bar (RAM, Net Speed, Temp, Torch) -->
+    <LinearLayout
+        android:id="@+id/hudSystemTelemetryBar"
+        android:layout_width="match_parent"
+        android:layout_height="30dp"
+        android:layout_marginTop="5dp"
+        android:orientation="horizontal"
+        app:layout_constraintTop_toBottomOf="@id/hudTopBarrier">
+
+        <TextView
+            android:id="@+id/tvTelemetryRam"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_hud_red_pill"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="RAM --%"
+            android:textColor="#FFDAD8"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemetryNet"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1.15"
+            android:background="@drawable/bg_hud_red_pill"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="NET --"
+            android:textColor="#FFDAD8"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemetryTemp"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="0.85"
+            android:background="@drawable/bg_hud_red_pill"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="--°C"
+            android:textColor="#FFDAD8"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnTelemetryTorch"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="0.95"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="TORCH OFF"
+            android:textColor="#FFACA6"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Barrier below quick mode bars for Radial Orbit bottom -->
+    <androidx.constraintlayout.widget.Barrier
+        android:id="@+id/hudBottomModeBarrier"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:barrierDirection="top"
+        app:constraint_referenced_ids="hudRedQuickModes,hudGoldStatusRow" />
+
+    <!-- Centerpiece: Rotatable Radial Launcher + 4 Corner HUD Reticle Chips -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/hudOrbitZone"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:clipChildren="false"
         android:clipToPadding="false"
-        app:layout_constraintBottom_toTopOf="@id/hudGoldStatusRow"
+        app:layout_constraintBottom_toTopOf="@id/hudBottomModeBarrier"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/hudTopBarrier">
+        app:layout_constraintTop_toBottomOf="@id/hudSystemTelemetryBar">
 
-        <FrameLayout
-            android:id="@+id/hudCenterCore"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:clickable="true"
-            android:contentDescription="Jarvis voice core — tap to speak, hold to stop"
-            android:focusable="true"
-            android:tag="center_core">
+        <com.jarvis.assistant.ui.widget.RadialLauncherView
+            android:id="@+id/hudRadialLauncher"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
 
-            <com.jarvis.assistant.ui.widget.HudReactorRingView
-                android:id="@+id/hudReactorRing"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent" />
-
-            <LinearLayout
+            <FrameLayout
+                android:id="@+id/hudCenterCore"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:gravity="center"
-                android:orientation="vertical">
+                android:clickable="true"
+                android:contentDescription="Jarvis voice core — tap to speak, hold to stop"
+                android:focusable="true"
+                android:tag="center_core">
 
-                <TextView
-                    android:id="@+id/tvHudCoreClock"
+                <com.jarvis.assistant.ui.widget.HudReactorRingView
+                    android:id="@+id/hudReactorRing"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:includeFontPadding="false"
-                    android:text="12:41"
-                    android:textColor="#FFE29B"
-                    android:textSize="26sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/tvHudCoreAmPm"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.14"
-                    android:text="PM"
-                    android:textColor="#F2C65A"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
+                    <TextView
+                        android:id="@+id/tvHudCoreClock"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:text="12:41"
+                        android:textColor="#FFE29B"
+                        android:textSize="26sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
-                <TextView
-                    android:id="@+id/tvHudCoreState"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.16"
-                    android:text="READY"
-                    android:textColor="#FFD0CC"
-                    android:textSize="9sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </FrameLayout>
-    </com.jarvis.assistant.ui.widget.RadialLauncherView>
+                    <TextView
+                        android:id="@+id/tvHudCoreAmPm"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:letterSpacing="0.14"
+                        android:text="PM"
+                        android:textColor="#F2C65A"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/tvHudCoreState"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:letterSpacing="0.16"
+                        android:text="READY"
+                        android:textColor="#FFD0CC"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </FrameLayout>
+        </com.jarvis.assistant.ui.widget.RadialLauncherView>
+
+        <!-- Corner HUD Quick Chips (Fill dead corners around circle) -->
+        <TextView
+            android:id="@+id/btnCornerTheme"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="THEME"
+            android:textColor="#FFACA6"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
+            android:id="@+id/btnCornerUpdates"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="UPDATES"
+            android:textColor="#FFACA6"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
+            android:id="@+id/btnCornerVoice"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="VOICE ID"
+            android:textColor="#FFACA6"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
+
+        <TextView
+            android:id="@+id/btnCornerApps"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="APPS"
+            android:textColor="#FFACA6"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- 4 Crimson Mode Pills (Visible in hud_red) -->
+    <LinearLayout
+        android:id="@+id/hudRedQuickModes"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginBottom="6dp"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toTopOf="@id/hudRecentAppsBar">
+
+        <LinearLayout
+            android:id="@+id/btnHudRedScan"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="Scan"
+                android:src="@drawable/ic_camera"
+                app:tint="#FF8A82" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="Scan"
+                android:textColor="#FFF2F2"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnHudRedChat"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="Chat"
+                android:src="@drawable/ic_nav_chat"
+                app:tint="#FF8A82" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="Chat"
+                android:textColor="#FFF2F2"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnHudRedMemory"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="Yaadein"
+                android:src="@drawable/ic_hud_star"
+                app:tint="#FF8A82" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="Yaadein"
+                android:textColor="#FFF2F2"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnHudRedSettings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_hud_red_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="Settings"
+                android:src="@drawable/ic_nav_settings"
+                app:tint="#FF8A82" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="Menu"
+                android:textColor="#FFF2F2"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
 
     <!-- 4 Metallic Gold Status/Action Pills (Visible in hud_gold) -->
     <LinearLayout
         android:id="@+id/hudGoldStatusRow"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
-        android:layout_marginBottom="8dp"
+        android:layout_height="46dp"
+        android:layout_marginBottom="6dp"
         android:orientation="horizontal"
         android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@id/hudSearchBar">
+        app:layout_constraintBottom_toTopOf="@id/hudRecentAppsBar">
 
         <LinearLayout
             android:id="@+id/btnHudGoldRemind"
@@ -519,6 +812,19 @@
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Live Recent & Smart Quick-Launch Apps Dock (5 real apps) -->
+    <LinearLayout
+        android:id="@+id/hudRecentAppsBar"
+        android:layout_width="match_parent"
+        android:layout_height="58dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/bg_hud_red_panel"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        app:layout_constraintBottom_toTopOf="@id/hudSearchBar" />
 
     <!-- Bottom HUD Search Bar (App Launcher Search + Ask Jarvis) -->
     <LinearLayout
