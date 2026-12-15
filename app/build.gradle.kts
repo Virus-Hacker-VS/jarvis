@@ -173,7 +173,6 @@ dependencies {
     implementation("ai.koog:prompt-executor-google-client:1.4.0-beta")
     implementation("ai.koog:prompt-executor-llms-all:1.4.0-beta")
     implementation("dev.langchain4j:langchain4j:1.25.0")
-    implementation("dev.langchain4j:langchain4j-http-client-okhttp:1.25.0")
     implementation("org.bsc.langgraph4j:langgraph4j-core:1.9.14")
     implementation("com.google.mediapipe:tasks-genai:0.10.35")
     implementation("com.google.ai.edge.litert:litert:2.4.2")
