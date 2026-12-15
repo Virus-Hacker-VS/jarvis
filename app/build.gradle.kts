@@ -23,7 +23,7 @@ val releaseSigningReady = listOf(releaseStorePath, releaseStorePassword, release
 
 android {
     namespace = "com.jarvis.assistant"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.jarvis.assistant"
@@ -183,7 +183,7 @@ dependencies {
     implementation("androidx.test.uiautomator:uiautomator:2.4.1")
     implementation("androidx.test.uiautomator:uiautomator-shell-android:2.4.1")
     implementation("org.opencv:opencv:5.1.0")
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
     implementation("com.github.topjohnwu.libsu:service:6.0.0")
     implementation("com.github.topjohnwu.libsu:nio:6.0.0")
