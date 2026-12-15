@@ -129,8 +129,6 @@ class SettingsFragment : Fragment() {
             "dark" -> "Dark Theme"
             "red" -> "Red Theme"
             "sunset" -> "Sunset Theme"
-            "hud_red" -> "Crimson Cyber HUD"
-            "hud_gold" -> "Royal Gold Tech HUD"
             "custom" -> "Custom (${preferences.customThemeColor})"
             else -> "Ice Blue Theme"
         }

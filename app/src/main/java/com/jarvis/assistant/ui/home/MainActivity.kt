@@ -1,17 +1,14 @@
 package com.jarvis.assistant.ui.home
 
 import android.Manifest
-import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -234,9 +231,6 @@ class MainActivity : AppCompatActivity() {
                     isDrawerOpen -> closeDrawer()
                     currentPage == TAB_SETTINGS || currentPage == TAB_UPDATES -> selectPage(lastDockPage)
                     currentPage != TAB_HOME -> selectPage(TAB_HOME)
-                    isDefaultLauncher() -> {
-                        // Never close the home screen when JARVIS is the user's launcher.
-                    }
                     else -> {
                         // Move UI cleanly to the background without tearing down the service or task.
                         moveTaskToBack(true)
@@ -249,7 +243,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.hasCategory(Intent.CATEGORY_HOME) || intent.action == Intent.ACTION_MAIN) {
+        if (intent.action == Intent.ACTION_MAIN) {
             if (isDrawerOpen) closeDrawer()
             hideKeyboard()
             if (currentPage != TAB_HOME) {
@@ -274,7 +268,6 @@ class MainActivity : AppCompatActivity() {
             recreate()
             return
         }
-        updateLauncherChromeVisibility(currentPage)
     }
 
     private fun fragments(): List<Pair<Int, androidx.fragment.app.Fragment>> = listOf(
@@ -296,25 +289,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnTopBell.setOnClickListener {
             selectPage(TAB_UPDATES)
         }
-        binding.btnTopApps.setOnClickListener {
-            openAppDrawer()
-        }
         binding.drawerScrim.setOnClickListener { closeDrawer() }
         updateBellDot()
-    }
-
-    fun openAppDrawer(initialQuery: String? = null) {
-        try {
-            val intent = Intent(this, com.jarvis.assistant.ui.apps.AppDrawerActivity::class.java)
-            if (!initialQuery.isNullOrBlank()) {
-                intent.putExtra(com.jarvis.assistant.ui.apps.AppDrawerActivity.EXTRA_INITIAL_QUERY, initialQuery)
-            }
-            startActivity(intent)
-            @Suppress("DEPRECATION")
-            overridePendingTransition(R.anim.slide_up_in, R.anim.fade_out_fast)
-        } catch (t: Throwable) {
-            showMessage("App drawer open nahi hua: ${t.message}")
-        }
     }
 
     private fun setupNavigationDock() {
@@ -373,20 +349,10 @@ class MainActivity : AppCompatActivity() {
 
         updateTopBar(tab)
         updateDockUI(tab)
-        updateLauncherChromeVisibility(tab)
         buildDrawerMenu()
         if (isDrawerOpen) closeDrawer()
         if (tab == TAB_UPDATES) markUpdatesSeen()
         hideKeyboard()
-    }
-
-    private fun updateLauncherChromeVisibility(tab: Int) {
-        val launcherHome = isDefaultLauncher() && tab == TAB_HOME
-        binding.topBar.visibility = if (launcherHome) View.GONE else View.VISIBLE
-        binding.bottomDock.visibility = if (launcherHome) View.GONE else View.VISIBLE
-        if (homeFragment.isAdded) {
-            homeFragment.setLauncherModePadding(launcherHome)
-        }
     }
 
     private fun updateTopBar(tab: Int) {
@@ -466,11 +432,7 @@ class MainActivity : AppCompatActivity() {
                 DrawerEntry("Home", R.drawable.ic_nav_home, page = TAB_HOME),
                 DrawerEntry("Scanner", R.drawable.ic_scan_frame, page = TAB_SCAN),
                 DrawerEntry("Yaadein", R.drawable.ic_memory_head, page = TAB_MEMORY),
-                DrawerEntry("Chat", R.drawable.ic_nav_chat, page = TAB_CHAT),
-                DrawerEntry("All Apps", R.drawable.ic_settings_apps) {
-                    closeDrawer()
-                    binding.root.postDelayed({ openAppDrawer() }, 190L)
-                }
+                DrawerEntry("Chat", R.drawable.ic_nav_chat, page = TAB_CHAT)
             )
         ),
         DrawerSection(
@@ -511,9 +473,6 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(this, ApiConnectionActivity::class.java))
                 },
                 DrawerEntry("Settings", R.drawable.ic_nav_settings, page = TAB_SETTINGS),
-                DrawerEntry("Set as Default Launcher", R.drawable.ic_nav_home) {
-                    requestDefaultLauncher()
-                },
                 DrawerEntry("Updates", R.drawable.ic_nav_bell, page = TAB_UPDATES)
             )
         ),
@@ -601,54 +560,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 container.addView(row)
             }
-        }
-    }
-
-    private fun requestDefaultLauncher() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val roleManager = getSystemService(RoleManager::class.java)
-                if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                    if (roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
-                        showMessage("JARVIS already default launcher hai.")
-                        return
-                    }
-                    startActivity(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME))
-                    return
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        try {
-            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-        } catch (_: Throwable) {
-            try {
-                startActivity(
-                    Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_HOME)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (_: Throwable) {
-                showMessage("Default launcher settings open nahi hui.")
-            }
-        }
-    }
-
-    private fun isDefaultLauncher(): Boolean {
-        return try {
-            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.resolveActivity(
-                    homeIntent,
-                    PackageManager.ResolveInfoFlags.of(0L)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.resolveActivity(homeIntent, 0)
-            }
-            resolved?.activityInfo?.packageName == packageName
-        } catch (_: Throwable) {
-            false
         }
     }
 

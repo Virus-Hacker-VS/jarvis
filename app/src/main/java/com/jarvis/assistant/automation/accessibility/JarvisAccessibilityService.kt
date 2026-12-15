@@ -2209,6 +2209,88 @@ class JarvisAccessibilityService : AccessibilityService() {
         return candidates.maxByOrNull { it.second.right }?.first
     }
 
+    fun dispatchTapGesture(x: Float, y: Float, durationMs: Long = 80L): Boolean {
+        return try {
+            val path = Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(30L, 400L))
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchGesture(gesture, null, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "dispatchTapGesture($x,$y) failed: ${e.message}")
+            false
+        }
+    }
+
+    fun dispatchDoubleTapGesture(x: Float, y: Float): Boolean {
+        return try {
+            val p1 = Path().apply { moveTo(x, y) }
+            val p2 = Path().apply { moveTo(x, y) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p1, 0L, 65L))
+                .addStroke(GestureDescription.StrokeDescription(p2, 130L, 65L))
+                .build()
+            dispatchGesture(gesture, null, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "dispatchDoubleTapGesture($x,$y) failed: ${e.message}")
+            false
+        }
+    }
+
+    fun dispatchLongPressGesture(x: Float, y: Float, durationMs: Long = 650L): Boolean {
+        return try {
+            val path = Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(450L, 2000L))
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchGesture(gesture, null, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "dispatchLongPressGesture($x,$y) failed: ${e.message}")
+            false
+        }
+    }
+
+    fun dispatchSwipeGesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 320L): Boolean {
+        return try {
+            val path = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x2, y2)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(80L, 2000L))
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchGesture(gesture, null, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "dispatchSwipeGesture failed: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Collects a compact multi-window overview across all visible interactive windows
+     * (active app, dialogs, floating sheets, notification shade, keyboard status).
+     */
+    fun dumpAllInteractiveWindowsSummary(): String {
+        val sb = StringBuilder()
+        try {
+            val winList = windows.orEmpty()
+            sb.appendLine("Windows active (${winList.size}):")
+            for (win in winList) {
+                val root = win.root
+                val pkg = root?.packageName?.toString() ?: "unknown"
+                val title = win.title?.toString()?.takeIf { it.isNotBlank() } ?: "window-${win.id}"
+                val typeLabel = when (win.type) {
+                    AccessibilityWindowInfo.TYPE_APPLICATION -> "APP"
+                    AccessibilityWindowInfo.TYPE_SYSTEM -> "SYSTEM"
+                    AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "IME"
+                    AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "OVERLAY"
+                    else -> "OTHER"
+                }
+                sb.appendLine(" - [$typeLabel] pkg=$pkg title=$title focused=${win.isFocused}")
+            }
+        } catch (e: Exception) {
+            sb.appendLine("Multi-window inspection error: ${e.message}")
+        }
+        return sb.toString().trim()
+    }
+
     fun performSystemGesture(gesture: String): Boolean {
         return when (gesture.lowercase().replace('_', ' ').trim()) {
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
@@ -2217,6 +2299,10 @@ class JarvisAccessibilityService : AccessibilityService() {
             "notifications", "notification shade" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             "quick settings", "quick panel" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
             "power", "power menu", "power dialog" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+            "dismiss shade", "close shade" ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+                } else false
             "lock", "lock screen" ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)

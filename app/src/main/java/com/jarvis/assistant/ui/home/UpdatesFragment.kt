@@ -247,14 +247,12 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
-            FeatureNotice("Advanced HUD", "Full Tactical Telemetry + Quick Apps Deck", "Zero empty space in HUD Launcher: live RAM, Net speed, Battery Temp, Flashlight toggle, 4 corner HUD controls, radial tether reticles, and a 5-app Recent Launch dock."),
-            FeatureNotice("Launcher & Crash Fix", "Clean Launcher + Rotatable Wheel + KWS Fix", "Fixed Sherpa KWS /downsample/Reshape_1 native crash, hid top bar & bottom dock in Launcher mode, and added smooth rotatable app wheel with reactive reactor animations."),
+            FeatureNotice("Core Stack Upgrade", "Launcher Removed • Next-Gen AI & Accessibility Engine", "Removed the home launcher completely to focus 100% on pure JARVIS intelligence: Google GenAI SDK, JetBrains Koog, LangChain4j, LangGraph4j, MediaPipe GenAI, LiteRT, ML Kit OCR, OpenCV 5.1, UIAutomator 2.4, LibSU RootService, HiddenApiBypass, Ktor, Room 2.8.5 & ObjectBox Vector DB."),
             FeatureNotice("Updater & Logs", "Background Delta Updates + Crash Logger", "Smart BSDIFF40 delta patches, persistent DownloadManager resume across app closes, and automatic crash/native-exit log capture."),
             FeatureNotice("Auto-Reply", "Real Natural AI Replies", "Reads full notification threads and prepares natural human replies in the sender's language instead of hardcoded templates."),
             FeatureNotice("Voice Engine", "Sherpa-ONNX Offline Audio Stack", "Vosk replaced with bundled Sherpa-ONNX: Keyword Spotting, Silero VAD, GTCRN noise suppression, and Speaker Verification/Identification."),
-            FeatureNotice("Launcher", "HUD Themes & App Drawer", "Crimson Cyber HUD and Royal Gold Tech HUD themes with animated arc-reactor core, customizable radial slots, and Pinned & Recent apps."),
             FeatureNotice("Home", "Real weather, date and battery", "Status cards show live weather, date and actual battery state."),
-            FeatureNotice("Yaadein", "Saved memories with backup & restore", "Backup and restore saved memories and chat history to JSON.")
+            FeatureNotice("Yaadein", "Saved memories with Vector DB + Room", "Hybrid Room SQL + ObjectBox HNSW Vector semantic recall with JSON backup and restore.")
         )
         val list = binding.updatesList
         list.removeAllViews()

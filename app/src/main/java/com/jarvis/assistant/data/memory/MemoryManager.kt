@@ -141,11 +141,18 @@ class MemoryManager(
         return response
     }
 
-    /** Searches persistent memories and returns a grounded list for a Gemini tool response. */
+    /** Searches persistent memories using ObjectBox HNSW Vector DB + Room lexical fallback. */
     suspend fun recallMemories(query: String): String {
         val all = repository.getAllMemories()
         if (all.isEmpty()) {
             return "No memories are saved yet. The user has not asked me to remember anything so far."
+        }
+
+        if (query.isNotBlank()) {
+            val semanticHits = repository.semanticRecall(query, limit = 10)
+            if (semanticHits.isNotEmpty()) {
+                return semanticHits.joinToString("\n") { "- [${it.category}] ${it.rawText}" }
+            }
         }
 
         val tokens = query.trim().lowercase(Locale.ROOT)

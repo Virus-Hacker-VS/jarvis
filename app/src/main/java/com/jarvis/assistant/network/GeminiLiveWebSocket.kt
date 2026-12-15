@@ -950,6 +950,46 @@ class GeminiLiveWebSocket(
                             })
                         })
 
+                        // 41. scan_screen_ocr
+                        put(JSONObject().apply {
+                            put("name", "scan_screen_ocr")
+                            put("description", "Captures the screen via Accessibility and runs OpenCV + Google ML Kit Text Recognition OCR to extract all visible text and exact tap coordinates, even inside WebViews, Canvas, images, PDFs, or games.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject())
+                            })
+                        })
+
+                        // 42. run_smart_agent_graph
+                        put(JSONObject().apply {
+                            put("name", "run_smart_agent_graph")
+                            put("description", "Runs an autonomous LangGraph4j / JetBrains Koog multi-step UI & Accessibility agent graph (Observe -> Plan -> Act -> Verify) with OCR + UIAutomator + ObjectBox Vector Memory for complex multi-step device workflows.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("goal", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Clear step-by-step device automation goal.")
+                                    })
+                                    put("engine", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Optional: 'langgraph' (default) or 'koog'.")
+                                    })
+                                })
+                                put("required", JSONArray().put("goal"))
+                            })
+                        })
+
+                        // 43. ai_stack_diagnostics
+                        put(JSONObject().apply {
+                            put("name", "ai_stack_diagnostics")
+                            put("description", "Returns real live runtime diagnostics for JARVIS AI SDKs, LiteRT accelerators, MediaPipe offline LLM, OpenCV, ML Kit OCR, UIAutomator 2.4, LibSU root/Shizuku, and ObjectBox Vector DB.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject())
+                            })
+                        })
+
 
                     })
                 }))

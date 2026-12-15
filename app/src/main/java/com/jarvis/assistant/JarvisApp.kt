@@ -1,6 +1,7 @@
 package com.jarvis.assistant
 
 import android.app.Application
+import com.topjohnwu.superuser.Shell
 import com.jarvis.assistant.security.SecurityManager
 import com.jarvis.assistant.audio.SherpaOnnxManager
 import com.jarvis.assistant.util.CrashLogger
@@ -71,6 +72,16 @@ class JarvisApp : Application() {
         preferences = AppPreferences(this)
         chatRepository = ChatRepository(preferences)
 
+        // Configure LibSU pooled root shell before any component probes root
+        Shell.enableVerboseLogging = BuildConfig.DEBUG
+        Shell.setDefaultBuilder(
+            Shell.Builder.create()
+                .setFlags(Shell.FLAG_MOUNT_MASTER)
+                .setTimeout(10L)
+        )
+        com.jarvis.assistant.privilege.HiddenApiHelper.ensureExemptions()
+        com.jarvis.assistant.data.memory.ObjectBoxManager.init(this)
+
         // Memory System
         memoryDatabase = MemoryDatabase.getInstance(this)
         memoryRepository = MemoryRepository(memoryDatabase.memoryDao())
@@ -92,6 +103,11 @@ class JarvisApp : Application() {
         )
 
         SherpaOnnxManager.init(this, appScope)
+
+        // Pre-warm OpenCV native vision engine asynchronously
+        appScope.launch(Dispatchers.IO) {
+            com.jarvis.assistant.vision.ScreenVisionEngine.ensureOpenCvLoaded()
+        }
 
         // Root + Shizuku privilege detection (real-time, non-blocking)
         com.jarvis.assistant.privilege.PrivilegeManager.init(this)

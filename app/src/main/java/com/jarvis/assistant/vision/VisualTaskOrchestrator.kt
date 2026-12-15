@@ -858,6 +858,51 @@ class VisualTaskOrchestrator(
         }
 
         if (target == null) {
+            // Fast Vision + UIAutomator Fallback before scrolling away:
+            // Catches unlabeled Canvas, WebView, Flutter, game, and secure dialog controls cleanly.
+            if (!isFlowScreen && elementId == null && targetName.isNotBlank()) {
+                val ocrHit = ScreenVisionEngine.findBestOcrTarget(targetName)
+                if (ocrHit != null) {
+                    val bmpBefore = JarvisAccessibilityService.captureScreenBitmap()
+                    val tapped = mutateUi("ocr-tap:$targetName") {
+                        service.dispatchTapGesture(ocrHit.centerX, ocrHit.centerY)
+                    }
+                    if (tapped) {
+                        delay(450)
+                        val bmpAfter = JarvisAccessibilityService.captureScreenBitmap()
+                        val visualDelta = ScreenVisionEngine.computeVisualChangeRatio(bmpBefore, bmpAfter)
+                        bmpBefore?.recycle()
+                        bmpAfter?.recycle()
+                        dispatchImmediateScreenFrame()
+                        return@withContext TaskActionResult(
+                            success = true,
+                            message = "Tapped on-screen OCR target '${ocrHit.text}' at (${ocrHit.centerX.toInt()}, ${ocrHit.centerY.toInt()}) [visualDelta=${"%.1f".format(visualDelta * 100)}%].",
+                            currentStateSummary = captureCurrentStateSummary(service),
+                            verified = visualDelta > 0.015f
+                        )
+                    }
+                    bmpBefore?.recycle()
+                }
+
+                val privNodes = com.jarvis.assistant.automation.accessibility.UiAutomatorBridge.dumpPrivilegedHierarchy()
+                val privHit = com.jarvis.assistant.automation.accessibility.UiAutomatorBridge.findBestPrivilegedNode(privNodes, targetName)
+                if (privHit != null) {
+                    val tapped = mutateUi("uiautomator-tap:$targetName") {
+                        service.dispatchTapGesture(privHit.centerX.toFloat(), privHit.centerY.toFloat())
+                    } || com.jarvis.assistant.automation.accessibility.UiAutomatorBridge.tapCoordinatesPrivileged(privHit.centerX, privHit.centerY)
+                    if (tapped) {
+                        delay(450)
+                        dispatchImmediateScreenFrame()
+                        return@withContext TaskActionResult(
+                            success = true,
+                            message = "Tapped UIAutomator target '${privHit.primaryLabel}' at (${privHit.centerX}, ${privHit.centerY}).",
+                            currentStateSummary = captureCurrentStateSummary(service),
+                            verified = true
+                        )
+                    }
+                }
+            }
+
             if (isFlowScreen) {
                 return@withContext TaskActionResult(
                     success = false,
@@ -1477,7 +1522,15 @@ class VisualTaskOrchestrator(
                 "[Current accessibility labels are available. Use a unique labeled target for actions; image-only and unlabeled controls are unavailable.]\n"
             }
         }
-        val summary = screenSource + groundingEngine.formatElementsSummary(elements, root) + otpNotice
+        val windowSummary = service.dumpAllInteractiveWindowsSummary()
+        val ocrSupplement = if (elements.count { it.text.isNotBlank() || it.contentDescription.isNotBlank() } < 6) {
+            ScreenVisionEngine.scanCurrentScreenOcr()?.let { ocr ->
+                if (ocr.fullText.isNotBlank()) "\n[ML Kit + OpenCV OCR Fallback]:\n${ocr.fullText.take(1200)}" else ""
+            }.orEmpty()
+        } else {
+            ""
+        }
+        val summary = "$windowSummary\n$screenSource" + groundingEngine.formatElementsSummary(elements, root) + ocrSupplement + otpNotice
         Log.i(TAG, "Screen inspection generated:\n$summary")
         return@withContext summary
     }

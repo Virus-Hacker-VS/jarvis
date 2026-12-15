@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import com.topjohnwu.superuser.Shell
+import com.topjohnwu.superuser.ipc.RootService
 import rikka.shizuku.Shizuku
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -163,6 +165,8 @@ object PrivilegeManager {
             initialized = true
         }
 
+        HiddenApiHelper.ensureExemptions()
+
         try {
             rikka.sui.Sui.init(appContext.packageName)
         } catch (t: Throwable) {
@@ -267,6 +271,27 @@ object PrivilegeManager {
 
         if (_status.value.rootGranted) {
             try {
+                // Fast path: persistent pooled LibSU root shell (zero su fork overhead)
+                val shell = Shell.getShell()
+                if (shell.isRoot) {
+                    val res = withContext(Dispatchers.IO) {
+                        val outList = mutableListOf<String>()
+                        val errList = mutableListOf<String>()
+                        val exec = Shell.cmd(trimmed).to(outList, errList).exec()
+                        val combined = (outList + errList).joinToString("\n").trim()
+                        ShellResult(
+                            success = exec.isSuccess,
+                            exitCode = exec.code,
+                            output = combined,
+                            error = if (exec.isSuccess) null else combined.ifBlank { "Exit ${exec.code}" },
+                            mode = "libsu-root"
+                        )
+                    }
+                    if (res.exitCode == 0 || !looksLikePermissionDenied(res.output)) {
+                        return res
+                    }
+                }
+
                 val result = runProcess(arrayOf("su", "-c", trimmed), safeTimeout, "root")
                 if (result.exitCode == 0 || !looksLikePermissionDenied(result.output)) {
                     return result
@@ -409,12 +434,21 @@ object PrivilegeManager {
 
         if (activeProbe && hints.installed && System.currentTimeMillis() - lastRootProbeAt >= 2_000L) {
             lastRootProbeAt = System.currentTimeMillis()
-            val probe = try {
-                runProcess(arrayOf("su", "-c", "id"), ROOT_PROBE_TIMEOUT_MS, "root")
+            val libsuRoot = try {
+                Shell.getShell().isRoot
             } catch (_: Throwable) {
-                null
+                false
             }
-            granted = probe != null && probe.success && probe.output.contains("uid=0")
+            if (libsuRoot) {
+                granted = true
+            } else {
+                val probe = try {
+                    runProcess(arrayOf("su", "-c", "id"), ROOT_PROBE_TIMEOUT_MS, "root")
+                } catch (_: Throwable) {
+                    null
+                }
+                granted = probe != null && probe.success && probe.output.contains("uid=0")
+            }
         } else if (!hints.installed) {
             granted = false
         }

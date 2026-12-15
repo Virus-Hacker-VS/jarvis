@@ -55,22 +55,6 @@
                 android:layout_height="52dp">
 
                 <ImageButton
-                    android:id="@+id/btnTopApps"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:background="@drawable/bg_ref_top_button"
-                    android:contentDescription="All apps"
-                    android:elevation="5dp"
-                    android:src="@drawable/ic_settings_apps"
-                    app:tint="?attr/themeTextPrimary" />
-            </FrameLayout>
-
-            <FrameLayout
-                android:layout_marginStart="8dp"
-                android:layout_width="52dp"
-                android:layout_height="52dp">
-
-                <ImageButton
                     android:id="@+id/btnTopBell"
                     android:layout_width="52dp"
                     android:layout_height="52dp"

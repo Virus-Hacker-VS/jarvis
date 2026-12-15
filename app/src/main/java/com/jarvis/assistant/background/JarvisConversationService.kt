@@ -2651,6 +2651,49 @@ class JarvisConversationService : Service() {
                         result.put("message", "Screen inspected successfully.")
                     }
 
+                    "scan_screen_ocr" -> {
+                        val report = com.jarvis.assistant.vision.ScreenVisionEngine.scanCurrentScreenOcr()
+                        if (report == null) {
+                            result.put("success", false)
+                            result.put("message", "Accessibility screenshot capture failed or Accessibility Service is disabled.")
+                        } else {
+                            result.put("success", true)
+                            result.put("opencv_enhanced", report.openCvEnhanced)
+                            result.put("dimensions", "${report.width}x${report.height}")
+                            result.put("ocr_text", report.fullText.take(6_000))
+                            result.put("elements_count", report.elements.size)
+                            result.put("message", "Extracted ${report.elements.size} OCR lines (${report.width}x${report.height}).")
+                        }
+                    }
+
+                    "run_smart_agent_graph" -> {
+                        val goal = args.optString("goal", "").trim()
+                        val useKoog = args.optString("engine", "").equals("koog", ignoreCase = true)
+                        if (goal.isBlank()) {
+                            result.put("success", false)
+                            result.put("message", "No goal was provided.")
+                        } else {
+                            val outcome = com.jarvis.assistant.ai.UnifiedAiHub.runAutonomousGoal(
+                                context = applicationContext,
+                                apiKey = preferences.apiKey,
+                                goal = goal,
+                                useKoogAgent = useKoog
+                            )
+                            result.put("success", outcome.isSuccess)
+                            result.put(
+                                "message",
+                                outcome.getOrElse { "Agent workflow failed: ${it.message}" }
+                            )
+                        }
+                    }
+
+                    "ai_stack_diagnostics" -> {
+                        val report = com.jarvis.assistant.ai.UnifiedAiHub.diagnosticReport(applicationContext)
+                        result.put("success", true)
+                        result.put("report", report)
+                        result.put("message", report)
+                    }
+
                     "remember_fact" -> {
                         val fact = args.optString("fact", "").trim()
                         if (fact.isBlank()) {

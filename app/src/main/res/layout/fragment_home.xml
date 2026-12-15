@@ -540,19 +540,7 @@
             app:tint="#FFFFFF" />
     </LinearLayout>
 
-    <!-- HUD Launcher View (active in hud_red and hud_gold themes) -->
-    <include
-        android:id="@+id/hudLauncher"
-        layout="@layout/view_hud_launcher"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <!-- Live error card floats over either Classic Orb or HUD Launcher -->
+    <!-- Live error card -->
     <LinearLayout
         android:id="@+id/cardLiveError"
         android:layout_width="match_parent"

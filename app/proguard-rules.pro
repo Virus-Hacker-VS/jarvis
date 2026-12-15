@@ -33,6 +33,31 @@
 -dontwarn rikka.shizuku.**
 -dontwarn moe.shizuku.**
 
+# Keep LibSU & HiddenApiBypass
+-keep class com.jarvis.assistant.privilege.JarvisRootService { *; }
+-keep class com.topjohnwu.superuser.** { *; }
+-keep class org.lsposed.hiddenapibypass.** { *; }
+
+# Keep ObjectBox entities and vector indexes
+-keep class * extends io.objectbox.EntityInfo { *; }
+-keep class com.jarvis.assistant.data.memory.** { *; }
+-keepattributes *Annotation*
+
+# Keep Kotlinx Serialization & Ktor
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepclassmembers class * {
+    @kotlinx.serialization.Serializable <fields>;
+}
+
+# Keep OpenCV & MediaPipe & LiteRT JNI
+-keep class org.opencv.** { *; }
+-keep class com.google.mediapipe.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn com.google.genai.**
+-dontwarn dev.langchain4j.**
+-dontwarn org.bsc.langgraph4j.**
+-dontwarn ai.koog.**
+
 # Obfuscate everything else aggressively
 -optimizationpasses 5
 -allowaccessmodification

@@ -23,8 +23,6 @@ object ThemeManager {
             "dark" -> Color.parseColor("#070914")
             "red" -> Color.parseColor("#0E0307")
             "sunset" -> Color.parseColor("#FFF0EA")
-            "hud_red" -> Color.parseColor("#070406")
-            "hud_gold" -> Color.parseColor("#040E21")
             "custom" -> try { Color.parseColor(customHex ?: "#FFFFFF") } catch (_: Exception) { Color.WHITE }
             else -> Color.parseColor("#E7EEF9")
         }
@@ -38,8 +36,6 @@ object ThemeManager {
             "dark" -> Triple(R.style.Theme_JarvisAssistant_Dark, false, Color.parseColor("#070914"))
             "red" -> Triple(R.style.Theme_JarvisAssistant_Red, false, Color.parseColor("#0E0307"))
             "sunset" -> Triple(R.style.Theme_JarvisAssistant_Sunset, true, Color.parseColor("#FFF0EA"))
-            "hud_red" -> Triple(R.style.Theme_JarvisAssistant_HudRed, false, Color.parseColor("#070406"))
-            "hud_gold" -> Triple(R.style.Theme_JarvisAssistant_HudGold, false, Color.parseColor("#040E21"))
             "custom" -> {
                 val customHex = prefs?.customThemeColor ?: "#FFFFFF"
                 val parsedColor = try { Color.parseColor(customHex) } catch (_: Exception) { Color.WHITE }
