@@ -130,7 +130,8 @@ object CrashLogger {
                 else -> "ABNORMAL_EXIT(${abnormal.reason})"
             }
             val traceText = try {
-                abnormal.traceInputStream?.bufferedReader()?.use { it.readText() }?.take(12_000).orEmpty()
+                val rawBytes = abnormal.traceInputStream?.use { it.readBytes() } ?: ByteArray(0)
+                extractPrintableTraceLines(rawBytes)
             } catch (_: Throwable) {
                 ""
             }
@@ -157,6 +158,54 @@ object CrashLogger {
                 .apply()
         } catch (_: Throwable) {
         }
+    }
+
+    private fun extractPrintableTraceLines(raw: ByteArray): String {
+        if (raw.isEmpty()) return ""
+        val out = StringBuilder()
+        val cur = StringBuilder()
+        for (b in raw) {
+            val ch = b.toInt() and 0xFF
+            if (ch in 0x20..0x7E) {
+                cur.append(ch.toChar())
+            } else {
+                if (cur.length >= 6) {
+                    val line = cur.toString().trim()
+                    if (line.isNotEmpty() &&
+                        !line.startsWith("/apex/") &&
+                        !line.startsWith("[anon_shmem") &&
+                        (line.contains("Exception") || line.contains("SIG") ||
+                            line.contains("Error") || line.contains("sherpa") ||
+                            line.contains("onnx") || line.contains("jarvis") ||
+                            line.contains("Status Message") || line.contains("Reshape") ||
+                            line.contains("at ") || line.contains("::"))
+                    ) {
+                        out.appendLine(line)
+                    }
+                }
+                cur.setLength(0)
+            }
+            if (out.length >= 10_000) break
+        }
+        if (cur.length >= 6 && out.length < 10_000) {
+            out.appendLine(cur.toString().trim())
+        }
+        if (out.isEmpty()) {
+            // Fallback: keep general printable ASCII chunks if no filter keyword matched
+            val fallback = StringBuilder()
+            cur.setLength(0)
+            for (b in raw) {
+                val ch = b.toInt() and 0xFF
+                if (ch in 0x20..0x7E) cur.append(ch.toChar())
+                else {
+                    if (cur.length >= 8) fallback.appendLine(cur.toString().trim())
+                    cur.setLength(0)
+                }
+                if (fallback.length >= 8_000) break
+            }
+            return fallback.toString().trim()
+        }
+        return out.toString().trim()
     }
 
     fun consumePendingCrashReport(context: Context): Pair<String, String>? {

@@ -247,6 +247,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Launcher & Crash Fix", "Clean Launcher + Rotatable Wheel + KWS Fix", "Fixed Sherpa KWS /downsample/Reshape_1 native crash, hid top bar & bottom dock in Launcher mode, and added smooth rotatable app wheel with reactive reactor animations."),
             FeatureNotice("Updater & Logs", "Background Delta Updates + Crash Logger", "Smart BSDIFF40 delta patches, persistent DownloadManager resume across app closes, and automatic crash/native-exit log capture."),
             FeatureNotice("Auto-Reply", "Real Natural AI Replies", "Reads full notification threads and prepares natural human replies in the sender's language instead of hardcoded templates."),
             FeatureNotice("Voice Engine", "Sherpa-ONNX Offline Audio Stack", "Vosk replaced with bundled Sherpa-ONNX: Keyword Spotting, Silero VAD, GTCRN noise suppression, and Speaker Verification/Identification."),

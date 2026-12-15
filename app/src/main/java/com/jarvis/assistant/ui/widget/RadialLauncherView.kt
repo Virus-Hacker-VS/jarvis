@@ -1,21 +1,34 @@
 package com.jarvis.assistant.ui.widget
 
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.util.AttributeSet
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Arranges child launcher nodes evenly around a circular orbit while keeping any
- * child tagged "center_core" centered inside the ring.
+ * Interactive rotatable circular orbit launcher.
+ * Arranges child nodes around a circular track while keeping any child tagged
+ * "center_core" centered, and supports smooth touch rotation with inertial fling spin,
+ * haptic slot ticks, and spiral entrance animation.
  */
 class RadialLauncherView @JvmOverloads constructor(
     context: Context,
@@ -24,6 +37,20 @@ class RadialLauncherView @JvmOverloads constructor(
 ) : ViewGroup(context, attrs, defStyleAttr) {
 
     private var orbitRadiusFraction = 0.405f
+    private var orbitOffsetDeg = 0f
+    private var lastHapticSlot = Int.MIN_VALUE
+
+    private var isDraggingOrbit = false
+    private var downX = 0f
+    private var downY = 0f
+    private var lastTouchAngleDeg = 0f
+    private var velocityTracker: VelocityTracker? = null
+    private var flingAnimator: ValueAnimator? = null
+    private var entranceAnimator: ValueAnimator? = null
+
+    var onOrbitSpinListener: ((angleDeg: Float, deltaDeg: Float) -> Unit)? = null
+
+    private val touchSlopPx: Float by lazy { dp(10f) }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -53,10 +80,7 @@ class RadialLauncherView @JvmOverloads constructor(
         val h = b - t
         val cx = w / 2f
         val cy = h / 2f
-        val size = min(w, h).toFloat()
-        val orbitRadius = size * orbitRadiusFraction
 
-        val orbitChildren = mutableListOf<View>()
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == View.GONE) continue
@@ -67,46 +91,252 @@ class RadialLauncherView @JvmOverloads constructor(
                 val top = (cy - ch / 2f).toInt()
                 child.layout(left, top, left + cw, top + ch)
             } else {
-                orbitChildren.add(child)
+                val cw = child.measuredWidth
+                val ch = child.measuredHeight
+                // Lay out at center, then GPU translationX/Y positions along the rotatable orbit
+                val left = (cx - cw / 2f).toInt()
+                val top = (cy - ch / 2f).toInt()
+                child.layout(left, top, left + cw, top + ch)
             }
         }
+        repositionOrbitNodes()
+    }
 
-        val count = orbitChildren.size
+    private fun orbitChildren(): List<View> {
+        val list = ArrayList<View>(childCount)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility != View.GONE && child.tag != "center_core") {
+                list.add(child)
+            }
+        }
+        return list
+    }
+
+    private fun repositionOrbitNodes(radiusMultiplier: Float = 1f) {
+        val size = min(width, height).toFloat()
+        if (size <= 0f) return
+        val orbitRadius = size * orbitRadiusFraction * radiusMultiplier
+        val nodes = orbitChildren()
+        val count = nodes.size
         if (count == 0) return
-        val startAngleDeg = -90.0
+
+        val startAngleDeg = -90.0 + orbitOffsetDeg
         val stepDeg = 360.0 / count
 
-        orbitChildren.forEachIndexed { index, child ->
-            val angle = Math.toRadians(startAngleDeg + index * stepDeg)
-            val x = cx + cos(angle).toFloat() * orbitRadius
-            val y = cy + sin(angle).toFloat() * orbitRadius
-            val cw = child.measuredWidth
-            val ch = child.measuredHeight
-            val left = (x - cw / 2f).toInt()
-            val top = (y - ch / 2f).toInt()
-            child.layout(left, top, left + cw, top + ch)
+        nodes.forEachIndexed { index, child ->
+            val deg = startAngleDeg + index * stepDeg
+            val rad = Math.toRadians(deg)
+            child.translationX = cos(rad).toFloat() * orbitRadius
+            child.translationY = sin(rad).toFloat() * orbitRadius
+
+            // Subtle magnetic zoom as nodes pass the 12 o'clock apex (-90 deg)
+            val normDelta = abs(shortestAngleDelta(deg.toFloat(), -90f))
+            val apexBoost = (1f - (normDelta / 48f)).coerceIn(0f, 1f)
+            val targetScale = 1f + apexBoost * 0.11f
+            if (entranceAnimator?.isRunning != true) {
+                child.scaleX = targetScale
+                child.scaleY = targetScale
+            }
         }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                isDraggingOrbit = false
+                if (isInOrbitBand(ev.x, ev.y)) {
+                    flingAnimator?.cancel()
+                    lastTouchAngleDeg = angleAt(ev.x, ev.y)
+                    velocityTracker?.recycle()
+                    velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (isInOrbitBand(downX, downY)) {
+                    velocityTracker?.addMovement(ev)
+                    val dist = hypot(ev.x - downX, ev.y - downY)
+                    if (dist > touchSlopPx) {
+                        isDraggingOrbit = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        return true
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!isDraggingOrbit) {
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                }
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!isInOrbitBand(event.x, event.y)) return false
+                downX = event.x
+                downY = event.y
+                lastTouchAngleDeg = angleAt(event.x, event.y)
+                isDraggingOrbit = false
+                flingAnimator?.cancel()
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addMovement(event)
+                val dist = hypot(event.x - downX, event.y - downY)
+                if (!isDraggingOrbit && dist > touchSlopPx && isInOrbitBand(downX, downY)) {
+                    isDraggingOrbit = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (isDraggingOrbit) {
+                    val newAngle = angleAt(event.x, event.y)
+                    val delta = shortestAngleDelta(newAngle, lastTouchAngleDeg)
+                    lastTouchAngleDeg = newAngle
+                    applyOrbitDelta(delta, emitHaptic = true)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                val tracker = velocityTracker
+                velocityTracker = null
+                if (isDraggingOrbit && tracker != null) {
+                    tracker.computeCurrentVelocity(1000, 5000f)
+                    val angVelDegPerSec = computeAngularVelocityDegPerSec(
+                        event.x, event.y, tracker.xVelocity, tracker.yVelocity
+                    )
+                    tracker.recycle()
+                    isDraggingOrbit = false
+                    startInertialFling(angVelDegPerSec)
+                    return true
+                }
+                tracker?.recycle()
+                isDraggingOrbit = false
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun applyOrbitDelta(deltaDeg: Float, emitHaptic: Boolean) {
+        if (deltaDeg == 0f) return
+        orbitOffsetDeg = (orbitOffsetDeg + deltaDeg) % 3600f
+        repositionOrbitNodes()
+        onOrbitSpinListener?.invoke(orbitOffsetDeg, deltaDeg)
+
+        if (emitHaptic) {
+            val count = orbitChildren().size.coerceAtLeast(1)
+            val stepDeg = 360f / count
+            val slotBucket = (orbitOffsetDeg / stepDeg).roundToInt()
+            if (slotBucket != lastHapticSlot) {
+                lastHapticSlot = slotBucket
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+    }
+
+    private fun startInertialFling(initialDegPerSec: Float) {
+        if (abs(initialDegPerSec) < 25f) return
+        flingAnimator?.cancel()
+        val totalSpinDeg = (initialDegPerSec * 0.48f).coerceIn(-720f, 720f)
+        val durationMs = (abs(totalSpinDeg) * 1.9f).toLong().coerceIn(320L, 1200L)
+        var prevFraction = 0f
+
+        flingAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator(2.3f)
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                val delta = (f - prevFraction) * totalSpinDeg
+                prevFraction = f
+                applyOrbitDelta(delta, emitHaptic = false)
+            }
+            start()
+        }
+    }
+
+    private fun isInOrbitBand(x: Float, y: Float): Boolean {
+        val size = min(width, height).toFloat()
+        if (size <= 0f) return false
+        val r = hypot(x - width / 2f, y - height / 2f)
+        return r >= size * 0.25f && r <= size * 0.56f
+    }
+
+    private fun angleAt(x: Float, y: Float): Float {
+        return Math.toDegrees(atan2((y - height / 2f).toDouble(), (x - width / 2f).toDouble())).toFloat()
+    }
+
+    private fun computeAngularVelocityDegPerSec(
+        x: Float,
+        y: Float,
+        vx: Float,
+        vy: Float
+    ): Float {
+        val dx = x - width / 2f
+        val dy = y - height / 2f
+        val rSq = dx * dx + dy * dy
+        if (rSq < 100f) return 0f
+        // Cross product (r x v) / r^2 = rad/s
+        val omegaRadPerSec = (dx * vy - dy * vx) / rSq
+        return (omegaRadPerSec * (180.0 / PI)).toFloat()
+    }
+
+    private fun shortestAngleDelta(target: Float, current: Float): Float {
+        var d = (target - current) % 360f
+        if (d > 180f) d -= 360f
+        if (d < -180f) d += 360f
+        return d
     }
 
     fun animateOrbitEntrance() {
-        var idx = 0
-        for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            if (child.visibility != View.VISIBLE || child.tag == "center_core") continue
-            child.scaleX = 0.55f
-            child.scaleY = 0.55f
+        val nodes = orbitChildren()
+        if (nodes.isEmpty()) return
+
+        entranceAnimator?.cancel()
+        nodes.forEach { child ->
             child.alpha = 0f
-            child.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .alpha(1f)
-                .setStartDelay((idx * 24L).coerceAtMost(240L))
-                .setDuration(260L)
-                .setInterpolator(OvershootInterpolator(1.25f))
-                .start()
-            idx++
+            child.scaleX = 0.35f
+            child.scaleY = 0.35f
+        }
+
+        val baseOffset = orbitOffsetDeg
+        val spinInDeg = -54f
+        entranceAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 620L
+            interpolator = OvershootInterpolator(1.08f)
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                val clampedAlpha = (t * 1.25f).coerceIn(0f, 1f)
+                orbitOffsetDeg = baseOffset + spinInDeg * (1f - t)
+                repositionOrbitNodes(radiusMultiplier = 0.42f + 0.58f * t)
+                nodes.forEach { child ->
+                    val s = (0.35f + 0.65f * t).coerceIn(0.35f, 1.15f)
+                    child.alpha = clampedAlpha
+                    child.scaleX = s
+                    child.scaleY = s
+                }
+                onOrbitSpinListener?.invoke(orbitOffsetDeg, 1.8f)
+            }
+            start()
         }
     }
+
+    override fun onDetachedFromWindow() {
+        flingAnimator?.cancel()
+        entranceAnimator?.cancel()
+        velocityTracker?.recycle()
+        velocityTracker = null
+        super.onDetachedFromWindow()
+    }
+
+    private fun dp(value: Float): Float = value * resources.displayMetrics.density
 }
 
 /**

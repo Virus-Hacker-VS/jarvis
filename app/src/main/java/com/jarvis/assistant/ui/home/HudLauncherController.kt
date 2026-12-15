@@ -123,6 +123,24 @@ class HudLauncherController(
         setupSearchAndQuickPills()
         buildOrbitNodes()
         setupSwipeToAppDrawer()
+        binding.hudRadialLauncher.onOrbitSpinListener = { angleDeg, deltaDeg ->
+            binding.hudReactorRing.addOrbitSpin(angleDeg, deltaDeg)
+        }
+        binding.hudTopBanner.setOnLongClickListener {
+            mainActivity()?.openAppDrawer()
+            true
+        }
+    }
+
+    fun setLauncherModePadding(isLauncherHome: Boolean) {
+        val topPad = if (isLauncherHome) dp(10) else 0
+        val bottomPad = if (isLauncherHome) dp(16) else dp(96)
+        binding.hudLauncherRoot.setPadding(
+            dp(16),
+            topPad,
+            dp(16),
+            bottomPad
+        )
     }
 
     fun applyTheme(themeKey: String, rootBackgroundTarget: View) {

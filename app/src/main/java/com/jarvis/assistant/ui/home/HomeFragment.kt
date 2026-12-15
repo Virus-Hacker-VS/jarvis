@@ -57,6 +57,7 @@ class HomeFragment : Fragment() {
     private var hudController: HudLauncherController? = null
     private var lastHudActive = false
     private var lastHudStatusLabel = "TAP TO START"
+    private var isLauncherHomeMode = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -368,6 +369,7 @@ class HomeFragment : Fragment() {
             binding.orbWebView.onPause()
             binding.orbWebView.pauseTimers()
             hudController?.applyTheme(theme, binding.root)
+            hudController?.setLauncherModePadding(isLauncherHomeMode)
             hudController?.startClock()
             hudController?.updateStatus(lastHudStatusLabel, lastHudActive, preferences.personality)
         } else {
@@ -376,9 +378,28 @@ class HomeFragment : Fragment() {
             binding.techBackdrop.visibility = View.VISIBLE
             binding.homeScroll.visibility = View.VISIBLE
             binding.homeInputBar.visibility = View.VISIBLE
+            updateHomeInputBottomMargin()
             com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
             binding.orbWebView.onResume()
             binding.orbWebView.resumeTimers()
+        }
+    }
+
+    fun setLauncherModePadding(isLauncherHome: Boolean) {
+        isLauncherHomeMode = isLauncherHome
+        if (_binding == null) return
+        hudController?.setLauncherModePadding(isLauncherHome)
+        updateHomeInputBottomMargin()
+    }
+
+    private fun updateHomeInputBottomMargin() {
+        val b = _binding ?: return
+        val lp = b.homeInputBar.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+        val density = resources.displayMetrics.density
+        val targetMargin = ((if (isLauncherHomeMode) 16 else 96) * density).toInt()
+        if (lp.bottomMargin != targetMargin) {
+            lp.bottomMargin = targetMargin
+            b.homeInputBar.layoutParams = lp
         }
     }
 

@@ -272,7 +272,9 @@ class MainActivity : AppCompatActivity() {
             appliedThemeKey = prefs.appTheme
             appliedCustomHex = prefs.customThemeColor
             recreate()
+            return
         }
+        updateLauncherChromeVisibility(currentPage)
     }
 
     private fun fragments(): List<Pair<Int, androidx.fragment.app.Fragment>> = listOf(
@@ -371,10 +373,20 @@ class MainActivity : AppCompatActivity() {
 
         updateTopBar(tab)
         updateDockUI(tab)
+        updateLauncherChromeVisibility(tab)
         buildDrawerMenu()
         if (isDrawerOpen) closeDrawer()
         if (tab == TAB_UPDATES) markUpdatesSeen()
         hideKeyboard()
+    }
+
+    private fun updateLauncherChromeVisibility(tab: Int) {
+        val launcherHome = isDefaultLauncher() && tab == TAB_HOME
+        binding.topBar.visibility = if (launcherHome) View.GONE else View.VISIBLE
+        binding.bottomDock.visibility = if (launcherHome) View.GONE else View.VISIBLE
+        if (homeFragment.isAdded) {
+            homeFragment.setLauncherModePadding(launcherHome)
+        }
     }
 
     private fun updateTopBar(tab: Int) {

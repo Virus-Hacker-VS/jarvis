@@ -27,8 +27,8 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 155
-        versionName = "2.0.3"
+        versionCode = 156
+        versionName = "2.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val gitSha = System.getenv("GITHUB_SHA")?.take(7)?.ifBlank { null } ?: "local"
