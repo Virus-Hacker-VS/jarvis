@@ -44,7 +44,7 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --build-cache
 
       - name: Build Debug APKs
-        run: ./gradlew :app:assembleDebug --build-cache
+        run: ./gradlew :app:assembleDebug --build-cache --stacktrace
 
       - name: Prepare ABI APKs and delta patches
         if: github.event_name != 'pull_request'
