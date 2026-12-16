@@ -88,6 +88,9 @@ object SherpaOnnxManager {
     private val denoiserLock = Any()
     private val speakerLock = Any()
     private val kwsLock = Any()
+    private val vadLock = Any()
+    @Volatile
+    private var verificationVad: Vad? = null
     private val listeners = mutableListOf<() -> Unit>()
 
     fun addOnReadyListener(listener: () -> Unit) {
@@ -152,8 +155,9 @@ object SherpaOnnxManager {
 
     private fun loadVadAndDenoiser(assets: AssetManager) {
         if (!isVadReady && hasAsset(assets, SILERO_VAD_MODEL)) {
+            getOrCreateVerificationVad()
             isVadReady = true
-            Log.i(TAG, "Silero VAD asset ready: $SILERO_VAD_MODEL")
+            Log.i(TAG, "Silero VAD asset pre-loaded permanently: $SILERO_VAD_MODEL")
         }
         if (offlineDenoiser == null && hasAsset(assets, GTCRN_DENOISER_MODEL)) {
             try {
@@ -359,41 +363,50 @@ object SherpaOnnxManager {
         }
     }
 
+    private fun getOrCreateVerificationVad(): Vad? = synchronized(vadLock) {
+        verificationVad ?: createVad(
+            threshold = 0.42f,
+            minSilenceDuration = 0.25f,
+            minSpeechDuration = 0.12f
+        )?.also { verificationVad = it }
+    }
+
     /**
-     * Filters buffered utterance audio down to VAD-active voiced speech frames when enough voiced
-     * frames exist, returning normalized 16 kHz float samples ready for speaker embedding.
+     * Filters buffered utterance audio down to VAD-active voiced speech frames using the
+     * permanently loaded Silero VAD instance (loaded once at startup, reset cleanly per call).
      */
     fun extractVoicedSpeech(samples: FloatArray): FloatArray {
         if (samples.size < VAD_WINDOW_SAMPLES) return samples
-        val vad = createVad(threshold = 0.42f, minSilenceDuration = 0.25f, minSpeechDuration = 0.12f)
-            ?: return samples
-        return try {
-            val voiced = ArrayList<Float>(samples.size)
-            var offset = 0
-            while (offset + VAD_WINDOW_SAMPLES <= samples.size) {
-                val window = samples.copyOfRange(offset, offset + VAD_WINDOW_SAMPLES)
-                vad.acceptWaveform(window)
+        val vad = getOrCreateVerificationVad() ?: return samples
+        return synchronized(vadLock) {
+            try {
+                vad.reset()
+                vad.clear()
+                val voiced = ArrayList<Float>(samples.size)
+                var offset = 0
+                while (offset + VAD_WINDOW_SAMPLES <= samples.size) {
+                    val window = samples.copyOfRange(offset, offset + VAD_WINDOW_SAMPLES)
+                    vad.acceptWaveform(window)
+                    while (!vad.empty()) {
+                        val seg = vad.front()
+                        for (s in seg.samples) voiced.add(s)
+                        vad.pop()
+                    }
+                    offset += VAD_WINDOW_SAMPLES
+                }
+                vad.flush()
                 while (!vad.empty()) {
                     val seg = vad.front()
                     for (s in seg.samples) voiced.add(s)
                     vad.pop()
                 }
-                offset += VAD_WINDOW_SAMPLES
-            }
-            vad.flush()
-            while (!vad.empty()) {
-                val seg = vad.front()
-                for (s in seg.samples) voiced.add(s)
-                vad.pop()
-            }
-            if (voiced.size >= SAMPLE_RATE / 4) voiced.toFloatArray() else samples
-        } catch (t: Throwable) {
-            Log.w(TAG, "extractVoicedSpeech fallback to full buffer", t)
-            samples
-        } finally {
-            try {
-                vad.release()
-            } catch (_: Throwable) {
+                if (voiced.size >= SAMPLE_RATE / 4) voiced.toFloatArray() else samples
+            } catch (t: Throwable) {
+                Log.w(TAG, "extractVoicedSpeech fallback to full buffer", t)
+                samples
+            } finally {
+                runCatching { vad.reset() }
+                runCatching { vad.clear() }
             }
         }
     }
@@ -429,64 +442,6 @@ object SherpaOnnxManager {
                 }
             }
         }
-    }
-
-    /**
-     * Ultra-fast speaker embedding path (~40-60ms) for live AudioRecord audio that has
-     * ALREADY passed through hardware NS/AEC + online GTCRN + Silero VadSpeechGate.
-     * Avoids redundant second GTCRN denoising and per-turn Silero asset reloading.
-     */
-    fun computeFastSpeakerEmbedding(pcmBytes: ByteArray): FloatArray? {
-        val extractor = speakerExtractor ?: return null
-        if (pcmBytes.size < 3200) return null
-
-        val rawSamples = pcm16ToFloatArray(pcmBytes, 0, pcmBytes.size)
-        val trimmed = trimSilenceFast(rawSamples)
-        val input = if (trimmed.size >= 1600) trimmed else rawSamples
-        if (input.size < 1600) return null
-
-        return synchronized(speakerLock) {
-            var stream: OnlineStream? = null
-            try {
-                stream = extractor.createStream()
-                stream.acceptWaveform(input, SAMPLE_RATE)
-                stream.inputFinished()
-                if (!extractor.isReady(stream)) return@synchronized null
-                val rawEmbedding = extractor.compute(stream)
-                if (rawEmbedding.isEmpty()) null else l2Normalize(rawEmbedding)
-            } catch (t: Throwable) {
-                Log.e(TAG, "computeFastSpeakerEmbedding failed", t)
-                null
-            } finally {
-                try {
-                    stream?.release()
-                } catch (_: Throwable) {
-                }
-            }
-        }
-    }
-
-    private fun trimSilenceFast(samples: FloatArray): FloatArray {
-        val threshold = 0.010f
-        var first = -1
-        var last = -1
-        for (i in samples.indices) {
-            if (kotlin.math.abs(samples[i]) > threshold) {
-                first = i
-                break
-            }
-        }
-        if (first < 0) return samples
-        for (i in samples.indices.reversed()) {
-            if (kotlin.math.abs(samples[i]) > threshold) {
-                last = i
-                break
-            }
-        }
-        val pad = 640 // 40ms padding on both sides
-        val start = (first - pad).coerceAtLeast(0)
-        val end = (last + pad + 1).coerceAtMost(samples.size)
-        return if (end - start >= 1600) samples.copyOfRange(start, end) else samples
     }
 
     fun syncOwnerToSpeakerManager(prefs: AppPreferences) {

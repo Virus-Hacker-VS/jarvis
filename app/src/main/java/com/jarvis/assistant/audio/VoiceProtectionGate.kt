@@ -40,20 +40,20 @@ class VoiceProtectionGate(
     }
 
     companion object {
-        const val VAD_MIN_THRESHOLD = 0.030f
-        const val VAD_NOISE_MULTIPLIER = 2.0f
-        const val VAD_START_FRAMES_IDLE = 2          // 40ms instant real-time trigger
-        const val VAD_START_FRAMES_BARGE_IN = 4
-        const val MIN_VERIFY_VOICED_FRAMES = 10       // ~200ms voiced + pre-speech buffer (~320ms)
-        const val RETRY_VERIFY_INCREMENT_FRAMES = 10
-        const val MIN_UTTERANCE_FRAMES = 3
-        const val MIN_VERIFY_PCM_BYTES = 16000 * 2 * 15 / 100 // 150ms = 4800 bytes
-        const val SILENCE_END_MS = 280L               // + 120ms Silero hold = ~400ms fast turn completion
-        const val AEDP_DECAY_MS = 120L
-        const val BARGE_IN_GRACE_MS = 240L
+        const val VAD_MIN_THRESHOLD = 0.035f
+        const val VAD_NOISE_MULTIPLIER = 2.2f
+        const val VAD_START_FRAMES_IDLE = 3
+        const val VAD_START_FRAMES_BARGE_IN = 5
+        const val MIN_VERIFY_VOICED_FRAMES = 16       // ~320ms voiced speech + pre-speech ring buffer
+        const val RETRY_VERIFY_INCREMENT_FRAMES = 16   // retry once around ~640ms if first extract inconclusive
+        const val MIN_UTTERANCE_FRAMES = 4
+        const val MIN_VERIFY_PCM_BYTES = 16000 * 2 * 25 / 100 // 250ms = 8000 bytes
+        const val SILENCE_END_MS = 450L
+        const val AEDP_DECAY_MS = 150L
+        const val BARGE_IN_GRACE_MS = 280L
         const val MAX_UTTERANCE_BYTES = 480_000
         const val MAX_STAGED_CHUNKS = 250
-        const val PRE_SPEECH_RING_SIZE = 8
+        const val PRE_SPEECH_RING_SIZE = 10
     }
 
     private val gateLock = Any()
@@ -138,7 +138,7 @@ class VoiceProtectionGate(
                     if (phase != Phase.IDLE) {
                         isVadSpeech || amplitude > voiceThreshold
                     } else {
-                        (isVadSpeech && amplitude > 0.014f) || (amplitude > voiceThreshold * 1.15f)
+                        (isVadSpeech && amplitude > 0.018f) || (amplitude > voiceThreshold * 1.15f)
                     }
                 } else {
                     amplitude > voiceThreshold
@@ -332,14 +332,12 @@ class VoiceProtectionGate(
             }
 
             if (match.isMatch) {
-                val buffered = stagedChunks.toMutableList()
+                val buffered = stagedChunks.toList()
                 stagedChunks.clear()
                 fireStartBargeIn = isSpeakerCurrentlyActive || startedDuringPlayback
+                fireStartChunks = buffered
 
                 if (pendingEndAfterVerify) {
-                    // Ensure Gemini Live always sees trailing silence before manual activityEnd
-                    // so fast single-word / short verified utterances never get ignored silently.
-                    buffered.add(ByteArray(3200))
                     val voiced = totalVoicedFrames
                     val fullPcm = utteranceStream.toByteArray()
                     resetTurnLocked()
@@ -350,7 +348,6 @@ class VoiceProtectionGate(
                 } else {
                     phase = Phase.STREAMING
                 }
-                fireStartChunks = buffered
             } else if (!match.hasExtractedVector && !pendingEndAfterVerify && verifyAttempts < 2) {
                 // First sample had unclear speech onset while user is still speaking; retry once cleanly.
                 phase = Phase.STAGING

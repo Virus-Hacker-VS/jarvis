@@ -1638,11 +1638,7 @@ class JarvisConversationService : Service() {
 
             override fun onRequestSpeakerVerification(turnToken: Long, pcmSnapshot: ByteArray) {
                 serviceScope.launch(Dispatchers.Default) {
-                    val match = OwnerVoiceManager.verifySpeakerAudio(
-                        pcmBytes = pcmSnapshot,
-                        prefs = preferences,
-                        alreadyDenoised = true
-                    )
+                    val match = OwnerVoiceManager.verifySpeakerAudio(pcmSnapshot, preferences)
                     voiceProtectionGate?.submitVerificationResult(
                         turnToken = turnToken,
                         match = match,
