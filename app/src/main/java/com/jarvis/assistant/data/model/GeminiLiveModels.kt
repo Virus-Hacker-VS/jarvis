@@ -132,8 +132,8 @@ data class GeminiRealtimeInput(
 
 data class RealtimeAudioInput(
     @SerializedName("audio") val audio: RealtimeAudioPayload? = null,
-    // Signals a locally detected end of speech so Gemini need not wait for its
-    // slower server-side silence timeout before starting a reply.
+    @SerializedName("activityStart") val activityStart: EmptyConfig? = null,
+    @SerializedName("activityEnd") val activityEnd: EmptyConfig? = null,
     @SerializedName("audioStreamEnd") val audioStreamEnd: Boolean? = null
 )
 

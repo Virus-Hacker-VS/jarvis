@@ -32,6 +32,7 @@ import com.jarvis.assistant.audio.OwnerVoiceManager
 import com.jarvis.assistant.audio.SherpaOnnxManager
 import com.jarvis.assistant.audio.SherpaWakeEngine
 import com.jarvis.assistant.audio.VoiceGenderDetector
+import com.jarvis.assistant.audio.VoiceProtectionGate
 import com.jarvis.assistant.automation.phone.PhoneCallController
 import com.jarvis.assistant.data.model.GeminiConstants
 import com.jarvis.assistant.notifications.IncomingCallManager
@@ -287,7 +288,50 @@ class JarvisConversationService : Service() {
     @Volatile
     private var lastOwnerVerifiedTimestamp = 0L
     private val preSpeechRingBuffer = java.util.ArrayDeque<ByteArray>(12)
-    private val preConnectAudioQueue = java.util.concurrent.ConcurrentLinkedQueue<ByteArray>()
+    private sealed interface QueuedLiveEvent {
+        object ActivityStart : QueuedLiveEvent
+        class Audio(val pcm: ByteArray) : QueuedLiveEvent
+        object ActivityEnd : QueuedLiveEvent
+    }
+    private val preConnectAudioQueue = java.util.concurrent.ConcurrentLinkedQueue<QueuedLiveEvent>()
+    private var voiceProtectionGate: VoiceProtectionGate? = null
+    @Volatile private var latestAudioFrequency = com.jarvis.assistant.audio.AudioFrequencyData()
+
+    private fun isAudioPlaybackActive(): Boolean =
+        (audioPlayer?.isPlaying() == true) || (tts?.isSpeaking == true) ||
+            (_conversationState.value == ConversationState.SPEAKING)
+
+    private fun isOwnerVoiceGateActive(): Boolean =
+        preferences.isOwnerVoiceEnabled &&
+            preferences.hasOwnerVoiceProfile() &&
+            SherpaOnnxManager.isSpeakerModelReady &&
+            OwnerVoiceManager.hasCompatibleOwnerProfile(preferences)
+
+    private fun flushPreConnectQueue(ws: GeminiLiveWebSocket?) {
+        val socket = ws ?: return
+        if (!socket.isSessionReady()) return
+        while (!preConnectAudioQueue.isEmpty()) {
+            when (val ev = preConnectAudioQueue.poll() ?: break) {
+                is QueuedLiveEvent.ActivityStart -> socket.sendActivityStart()
+                is QueuedLiveEvent.Audio -> socket.sendAudioChunk(ev.pcm)
+                is QueuedLiveEvent.ActivityEnd -> socket.sendActivityEnd()
+            }
+        }
+    }
+
+    private fun dispatchOrQueueLiveEvent(event: QueuedLiveEvent) {
+        val ws = liveWebSocket
+        if (ws != null && ws.isSessionReady()) {
+            flushPreConnectQueue(ws)
+            when (event) {
+                is QueuedLiveEvent.ActivityStart -> ws.sendActivityStart()
+                is QueuedLiveEvent.Audio -> ws.sendAudioChunk(event.pcm)
+                is QueuedLiveEvent.ActivityEnd -> ws.sendActivityEnd()
+            }
+        } else if (preConnectAudioQueue.size < 160) {
+            preConnectAudioQueue.offer(event)
+        }
+    }
     @Volatile
     private var lastCompletedTaskSummary: String? = null
     @Volatile private var lastVerifiedCompletionAt = 0L
@@ -1003,12 +1047,9 @@ class JarvisConversationService : Service() {
                             updateNotification()
                             if (status == "LIVE") {
                                 _liveError.value = null
-                                // Flush any speech chunks captured during the connection handshake
+                                // Flush any authorized speech events captured during the connection handshake
                                 serviceScope.launch(Dispatchers.Default) {
-                                    while (!preConnectAudioQueue.isEmpty()) {
-                                        val chunk = preConnectAudioQueue.poll() ?: break
-                                        liveWebSocket?.sendAudioChunk(chunk)
-                                    }
+                                    flushPreConnectQueue(liveWebSocket)
                                 }
                                 // Reset autonomous task state on fresh connection
                                 isAutonomousTaskRunning = false
@@ -1316,11 +1357,13 @@ class JarvisConversationService : Service() {
                             lastResponseTimedOut = false
                             updateNotification()
 
-                            // Owner voice gating: if owner-only mode is active and speaker was not verified, ignore turn completely
+                            // Owner voice gating: strictly enforce owner verification without cross-turn bypass lease.
+                            // With Layer 2/3 VoiceProtectionGate, unauthorized speaker audio is already dropped locally;
+                            // this final check guarantees safety even in automatic-VAD fallback mode.
                             val hasActualSpeechInThisTurn = hasSpeechInCurrentUtterance || currentTurnUserText.isNotEmpty()
-                            val isLeaseActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 120_000L
+                            val requireOwnerCheck = isOwnerVoiceGateActive() || (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile())
 
-                            if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile() && !isCurrentTurnOwnerVoiceVerified && !isLeaseActive && hasActualSpeechInThisTurn && !ownerVerificationInconclusive) {
+                            if (requireOwnerCheck && !isCurrentTurnOwnerVoiceVerified && hasActualSpeechInThisTurn && !ownerVerificationInconclusive && !isAutonomousTaskRunning) {
                                 val nonOwnerUtterance = currentTurnUserText.toString().trim()
                                 Log.w("JarvisService", "Turn completed by NON-OWNER: Suppressing response and logging ignored.")
                                 val app = application as? JarvisApp
@@ -1356,14 +1399,10 @@ class JarvisConversationService : Service() {
                                 checkAssistantTextForCommands(currentTurnAssistantText.toString())
                             }
 
-                            // Reset verification flag for the next conversational turn
+                            // Reset verification flag for the next conversational turn so every new utterance
+                            // must pass Layer 2 speaker verification cleanly.
                             if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile()) {
-                                // Keep verification active if within the owner session lease window.
-                                // This prevents the owner from being re-challenged every single turn.
-                                val leaseStillActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 120_000L
-                                if (!leaseStillActive) {
-                                    isCurrentTurnOwnerVoiceVerified = false
-                                }
+                                isCurrentTurnOwnerVoiceVerified = false
                             }
                             pendingToolCalls.clear()
 
@@ -1568,12 +1607,11 @@ class JarvisConversationService : Service() {
                         }
 
                         override fun onToolCall(callId: String, name: String, args: JSONObject) {
-                            val isLeaseActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 120_000L
                             val hasNoIncomingSpeech = !hasSpeechInCurrentUtterance && currentTurnUserText.isEmpty()
-                            val isOwnerVerifiedOrAutonomous = isCurrentTurnOwnerVoiceVerified || isLeaseActive || hasNoIncomingSpeech || isAutonomousTaskRunning
+                            val isOwnerVerifiedOrAutonomous = isCurrentTurnOwnerVoiceVerified || hasNoIncomingSpeech || isAutonomousTaskRunning
 
                             if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile() && !isOwnerVerifiedOrAutonomous) {
-                                Log.w("JarvisService", "QUEUED tool call '$name' (callId=$callId): Owner verification pending, will execute after silence detection confirms speaker.")
+                                Log.w("JarvisService", "QUEUED tool call '$name' (callId=$callId): Owner verification pending, will execute after speaker check.")
                                 pendingToolCalls.add(PendingToolCall(callId, name, args))
                                 return
                             }
@@ -1588,279 +1626,152 @@ class JarvisConversationService : Service() {
             }
         }
 
-        audioRecorder = AudioRecorder { chunk, amplitude, frequencyData ->
-            if (_isSessionOn.value) {
+        voiceProtectionGate?.reset(closeOpenActivity = false)
+        val gate = VoiceProtectionGate(object : VoiceProtectionGate.Callbacks {
+            override fun onSpeechDetected(startedDuringPlayback: Boolean, requiresSpeakerVerification: Boolean) {
+                lastUserSpeechDetectedTime = System.currentTimeMillis()
+                _audioFrequency.value = latestAudioFrequency
+                if (!startedDuringPlayback && !requiresSpeakerVerification) {
+                    setConversationState(ConversationState.LISTENING)
+                }
+            }
+
+            override fun onRequestSpeakerVerification(turnToken: Long, pcmSnapshot: ByteArray) {
+                serviceScope.launch(Dispatchers.Default) {
+                    val match = OwnerVoiceManager.verifySpeakerAudio(pcmSnapshot, preferences)
+                    voiceProtectionGate?.submitVerificationResult(
+                        turnToken = turnToken,
+                        match = match,
+                        isSpeakerCurrentlyActive = isAudioPlaybackActive()
+                    )
+                }
+            }
+
+            override fun onAuthorizedActivityStart(isBargeIn: Boolean, bufferedChunks: List<ByteArray>) {
                 val now = System.currentTimeMillis()
+                lastOwnerVerifiedTimestamp = now
+                lastUserSpeechDetectedTime = now
+                isCurrentTurnOwnerVoiceVerified = true
+                ownerVerificationInconclusive = false
+                hasSpeechInCurrentUtterance = true
+                hasSignalledUtteranceEnd = false
+                currentTurnUserText.clear()
+                currentTurnAssistantText.clear()
+                _liveUserTranscript.value = ""
+                _liveAssistantResponse.value = ""
+                hasExecutedCommandInCurrentTurn = false
 
-                // Acoustic Echo Decay Protection (AEDP):
-                // For 150ms after speaker audio stops, discard mic chunks so room reverberation
-                // does not bounce into Gemini Live and cause false self-interruption.
-                if (now - lastPlaybackEndTime < 150L) {
-                    consecutiveVoicedFrames = 0
-                    return@AudioRecorder
+                if (isBargeIn) {
+                    Log.i("JarvisService", "Layer 3 Barge-in authorized: verified speaker interrupting playback.")
+                    isBargingIn = true
+                    audioPlayer?.flush()
+                    try { tts?.stop() } catch (_: Exception) {}
+                    serviceScope.launch {
+                        delay(700L)
+                        isBargingIn = false
+                    }
                 }
 
-                // Assistant is speaking / AudioTrack or TTS is actively playing:
-                val isSpeakerActive = (audioPlayer?.isPlaying() == true) || (tts?.isSpeaking == true) ||
-                        (_conversationState.value == ConversationState.SPEAKING)
+                setConversationState(ConversationState.LISTENING)
+                dispatchOrQueueLiveEvent(QueuedLiveEvent.ActivityStart)
+                for (stagedChunk in bufferedChunks) {
+                    dispatchOrQueueLiveEvent(QueuedLiveEvent.Audio(stagedChunk))
+                }
+                processPendingToolCalls(verified = true)
+            }
 
-                if (isSpeakerActive) {
-                    // Barge-in works on speaker and headset. The recorder already has
-                    // hardware AEC + noise suppression, so require the user's voice to
-                    // rise clearly above the residual echo of the assistant's own audio.
-                    val graceElapsed = now - lastPlaybackStartTime > 280L
-                    val echoFloor = maxOf(0.16f, lastPlaybackAmplitude * 0.62f)
-                    if (graceElapsed && amplitude > echoFloor) {
-                        consecutiveVoicedFrames++
-                        if (consecutiveVoicedFrames >= 5) {
-                            Log.i(
-                                "JarvisService",
-                                "Voice barge-in: user spoke over assistant (amp=$amplitude, echoFloor=$echoFloor)"
-                            )
-                            isBargingIn = true
-                            audioPlayer?.flush()
-                            try { tts?.stop() } catch (_: Exception) {}
-                            setConversationState(ConversationState.LISTENING)
-                            lastUserSpeechDetectedTime = now
-                            hasSpeechInCurrentUtterance = true
-                            hasSignalledUtteranceEnd = false
-                            currentTurnUserText.clear()
-                            currentTurnAssistantText.clear()
-                            _liveUserTranscript.value = ""
-                            _liveAssistantResponse.value = ""
-                            hasExecutedCommandInCurrentTurn = false
-                            totalVoicedFramesInCurrentUtterance = 5
-                            synchronized(currentUtteranceAudioStream) {
-                                currentUtteranceAudioStream.reset()
-                                currentUtteranceAudioStream.write(chunk)
-                            }
-                            isCurrentTurnOwnerVoiceVerified =
-                                !preferences.isOwnerVoiceEnabled || !preferences.hasOwnerVoiceProfile()
-                            serviceScope.launch {
-                                delay(700L)
-                                isBargingIn = false
-                            }
-                            return@AudioRecorder
+            override fun onAuthorizedAudioChunk(chunk: ByteArray) {
+                lastUserSpeechDetectedTime = System.currentTimeMillis()
+                dispatchOrQueueLiveEvent(QueuedLiveEvent.Audio(chunk))
+            }
+
+            override fun onAuthorizedActivityEnd(voicedFrames: Int, fullUtterancePcm: ByteArray) {
+                totalVoicedFramesInCurrentUtterance = voicedFrames
+                synchronized(currentUtteranceAudioStream) {
+                    currentUtteranceAudioStream.reset()
+                    if (fullUtterancePcm.isNotEmpty()) {
+                        currentUtteranceAudioStream.write(fullUtterancePcm)
+                    }
+                }
+                dispatchOrQueueLiveEvent(QueuedLiveEvent.ActivityEnd)
+                if (!hasSignalledUtteranceEnd) {
+                    hasSignalledUtteranceEnd = true
+                    detectAndStoreVoiceGender()
+                    if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
+                        val snapshot = com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().captureSnapshotJpeg(60)
+                        if (snapshot != null && snapshot.isNotEmpty()) {
+                            liveWebSocket?.sendMediaChunk(snapshot)
                         }
-                    } else {
-                        consecutiveVoicedFrames = 0
-                    }
-                    // While the assistant is physically speaking, don't stream raw mic
-                    // audio to Gemini; the barge-in path above starts the new turn.
-                    return@AudioRecorder
-                }
-
-                // Stream user speech to Gemini Live
-                if (liveWebSocket?.isSessionReady() == true) {
-                    while (!preConnectAudioQueue.isEmpty()) {
-                        val queued = preConnectAudioQueue.poll() ?: break
-                        liveWebSocket?.sendAudioChunk(queued)
-                    }
-                    liveWebSocket?.sendAudioChunk(chunk)
-                } else {
-                    // Connection still warming up: buffer up to 60 chunks (~1.2s of audio) so early speech is never lost
-                    if (preConnectAudioQueue.size < 60) {
-                        preConnectAudioQueue.offer(chunk.copyOf())
                     }
                 }
-
-                // Track ambient noise floor adaptively when quiet
-                if (amplitude < 0.10f) {
-                    ambientNoiseFloor = (ambientNoiseFloor * 0.97f + amplitude * 0.03f).coerceIn(0.015f, 0.10f)
-                }
-
-                // Maintain pre-speech buffer of recent chunks (for smooth onset capture)
-                synchronized(preSpeechRingBuffer) {
-                    if (preSpeechRingBuffer.size >= 10) {
-                        preSpeechRingBuffer.pollFirst()
+                setConversationState(ConversationState.THINKING)
+                thinkingTimeoutJob?.cancel()
+                thinkingTimeoutJob = serviceScope.launch {
+                    delay(15000)
+                    if (_conversationState.value == ConversationState.THINKING && (audioPlayer == null || !audioPlayer!!.isPlaying())) {
+                        Log.i("JarvisService", "Thinking timeout safety; returning to IDLE")
+                        setConversationState(ConversationState.IDLE)
+                        lastResponseTimedOut = true
+                        updateNotification()
+                        serviceScope.launch { _events.emit("Jarvis did not receive a reply. Check the connection and repeat your request.") }
                     }
-                    preSpeechRingBuffer.addLast(chunk.copyOf())
                 }
+            }
 
-                // Dynamic voice threshold: responsive to normal conversational volume (0.035f)
-                val voiceThreshold = maxOf(VAD_MIN_THRESHOLD, ambientNoiseFloor * VAD_NOISE_MULTIPLIER)
+            override fun onUnknownSpeakerDropped(
+                identifiedSpeaker: String,
+                distance: Float,
+                similarityPercent: Int,
+                whileSpeaking: Boolean
+            ) {
+                // Layer 2 & Layer 3: Unknown speaker rejected locally — zero audio sent to Gemini,
+                // active JARVIS playback stays uninterrupted.
+                Log.w(
+                    "JarvisService",
+                    "Layer 2/3 blocked unknown speaker (speaker='$identifiedSpeaker', dist=${"%.3f".format(distance)}, sim=$similarityPercent%, whileSpeaking=$whileSpeaking)"
+                )
+                processPendingToolCalls(verified = false)
+                val app = application as? JarvisApp
+                app?.chatRepository?.addTurn(
+                    userText = if (whileSpeaking) "[Blocked Interruption Voice]" else "[Blocked Unknown Speaker]",
+                    jarvisText = "[FILTERED] Speaker verification failed ($similarityPercent% match)"
+                )
+            }
 
-                if (amplitude > voiceThreshold) {
-                    consecutiveVoicedFrames++
-                    lastUserSpeechDetectedTime = now
+            override fun onNoisePopReset() {
+                hasSpeechInCurrentUtterance = false
+                hasSignalledUtteranceEnd = false
+                if (!isAudioPlaybackActive()) {
+                    setConversationState(ConversationState.IDLE)
+                }
+            }
+
+            override fun onAudioMeterUpdate(amplitude: Float) {
+                if (_conversationState.value == ConversationState.IDLE || _conversationState.value == ConversationState.LISTENING) {
                     _audioLevel.value = amplitude
-                    _audioFrequency.value = frequencyData
-
-                    // Declare speech start only after several consecutive voiced frames (not a short noise blip)
-                    if (consecutiveVoicedFrames >= VAD_START_FRAMES) {
-                        if (!hasSpeechInCurrentUtterance) {
-                            currentTurnUserText.clear()
-                            currentTurnAssistantText.clear()
-                            _liveUserTranscript.value = ""
-                            _liveAssistantResponse.value = ""
-                            hasExecutedCommandInCurrentTurn = false
-                            totalVoicedFramesInCurrentUtterance = 0
-                            ownerVerificationInconclusive = false
-                            synchronized(currentUtteranceAudioStream) {
-                                currentUtteranceAudioStream.reset()
-                                synchronized(preSpeechRingBuffer) {
-                                    for (preChunk in preSpeechRingBuffer) {
-                                        currentUtteranceAudioStream.write(preChunk)
-                                    }
-                                }
-                            }
-                            isCurrentTurnOwnerVoiceVerified = !preferences.isOwnerVoiceEnabled || !preferences.hasOwnerVoiceProfile()
-                        }
-                        hasSpeechInCurrentUtterance = true
-                        hasSignalledUtteranceEnd = false
-                        totalVoicedFramesInCurrentUtterance++
-                        // EARLY VOICE VERIFICATION: Verify owner as soon as we have enough voiced audio (300ms)
-                        // This ensures verification completes BEFORE Gemini starts sending response audio
-                        if (!isCurrentTurnOwnerVoiceVerified && preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile() && totalVoicedFramesInCurrentUtterance == 15) {
-                            val audioSnapshot = synchronized(currentUtteranceAudioStream) { currentUtteranceAudioStream.toByteArray() }
-                            if (audioSnapshot.size >= 16000 * 2 * 0.25) {
-                                serviceScope.launch(Dispatchers.Default) {
-                                    val match = com.jarvis.assistant.audio.OwnerVoiceManager.verifySpeakerAudio(audioSnapshot, preferences)
-                                    if (match.isMatch) {
-                                        lastOwnerVerifiedTimestamp = System.currentTimeMillis()
-                                        isCurrentTurnOwnerVoiceVerified = true
-                                        ownerVerificationInconclusive = false
-                                        Log.i("JarvisService", "EARLY voice verification PASSED: Owner confirmed during speech (dist=${match.distance}, sim=${match.similarityPercent}%)")
-                                        processPendingToolCalls(verified = true)
-                                    } else if (match.hasExtractedVector) {
-                                        Log.w("JarvisService", "EARLY voice verification FAILED: Non-owner detected (dist=${match.distance}, thr=${match.threshold})")
-                                        // Don't reject yet - let silence handler do final check with more audio
-                                    }
-                                }
-                            }
-                        }
-                        synchronized(currentUtteranceAudioStream) {
-                            if (currentUtteranceAudioStream.size() < 480000) {
-                                currentUtteranceAudioStream.write(chunk)
-                            }
-                        }
-                        if (_conversationState.value != ConversationState.LISTENING) {
-                            setConversationState(ConversationState.LISTENING)
-                        }
-                    }
-                } else {
-                    // Gradual decrement instead of instant reset: one quiet 20ms frame won't kill voiced speech tracking
-                    if (consecutiveVoicedFrames > 0) consecutiveVoicedFrames--
-                    val silentDuration = now - lastUserSpeechDetectedTime
-
-                    if (hasSpeechInCurrentUtterance && silentDuration < 450) {
-                        // Keep buffering inter-word pauses so Vosk receives natural continuous audio
-                        synchronized(currentUtteranceAudioStream) {
-                            if (currentUtteranceAudioStream.size() < 480000) {
-                                currentUtteranceAudioStream.write(chunk)
-                            }
-                        }
-                    }
-
-                    if (_conversationState.value == ConversationState.LISTENING) {
-                        _audioLevel.value = amplitude
-                        _audioFrequency.value = frequencyData
-
-                        // Conversational pause reached (~450ms — safe for natural Hinglish speech with inter-word pauses)
-                        if (silentDuration > 450) {
-                            if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile()) {
-                                val isLeaseActive = (now - lastOwnerVerifiedTimestamp) < 120_000L
-                                if (isLeaseActive) {
-                                    // Ultra-low latency: Active owner lease immediately confirms turn with 0ms delay
-                                    lastOwnerVerifiedTimestamp = now
-                                    isCurrentTurnOwnerVoiceVerified = true
-                                    processPendingToolCalls(verified = true)
-                                } else if (!isCurrentTurnOwnerVoiceVerified) {
-                                    val audioBytes = synchronized(currentUtteranceAudioStream) {
-                                        currentUtteranceAudioStream.toByteArray()
-                                    }
-                                    if (audioBytes.size >= 16000 * 2 * 0.3) {
-                                        val match = com.jarvis.assistant.audio.OwnerVoiceManager.verifySpeakerAudio(audioBytes, preferences)
-                                        if (match.isMatch) {
-                                            lastOwnerVerifiedTimestamp = now
-                                            isCurrentTurnOwnerVoiceVerified = true
-                                            ownerVerificationInconclusive = false
-                                            Log.i("JarvisService", "Speech verification passed: Owner confirmed (dist: ${match.distance}, sim: ${match.similarityPercent}%)")
-                                            processPendingToolCalls(verified = true)
-                                        } else if (!match.hasExtractedVector) {
-                                            // No usable embedding (noise / too short): reply is allowed,
-                                            // but every risky tool stays blocked until the owner is verified.
-                                            isCurrentTurnOwnerVoiceVerified = false
-                                            ownerVerificationInconclusive = true
-                                            Log.w("JarvisService", "Speech verification inconclusive: no speaker vector. Reply allowed, tools locked.")
-                                            processPendingToolCalls(verified = false)
-                                        } else {
-                                            isCurrentTurnOwnerVoiceVerified = false
-                                            ownerVerificationInconclusive = false
-                                            audioPlayer?.flush()
-                                            currentTurnAssistantText.clear()
-                                            _liveAssistantResponse.value = ""
-                                            Log.w("JarvisService", "Speech verification rejected: Non-owner (dist: ${match.distance}, thr: ${match.threshold})")
-                                            processPendingToolCalls(verified = false)
-                                        }
-                                    } else {
-                                        isCurrentTurnOwnerVoiceVerified = !preferences.isOwnerVoiceEnabled || !preferences.hasOwnerVoiceProfile()
-                                        if (!isCurrentTurnOwnerVoiceVerified) {
-                                            ownerVerificationInconclusive = true
-                                            processPendingToolCalls(verified = false)
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (totalVoicedFramesInCurrentUtterance >= VAD_MIN_UTTERANCE_FRAMES || currentTurnUserText.trim().isNotEmpty()) {
-                                if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile() && !isCurrentTurnOwnerVoiceVerified && !ownerVerificationInconclusive) {
-                                    val nonOwnerQuery = currentTurnUserText.toString().trim()
-                                    Log.w("JarvisService", "Non-owner speech ended: '$nonOwnerQuery'; IGNORING utterance, suppressing reply, and recording to history.")
-                                    val app = application as? JarvisApp
-                                    val loggedQuery = if (nonOwnerQuery.isNotEmpty()) nonOwnerQuery else "(Unrecognized voice)"
-                                    app?.chatRepository?.addTurn(
-                                        userText = "[Non-Owner Voice]: $loggedQuery",
-                                        jarvisText = "[IGNORED] Voice not recognized as owner"
-                                    )
-                                    audioPlayer?.flush()
-                                    currentTurnAssistantText.clear()
-                                    currentTurnUserText.clear()
-                                    _liveUserTranscript.value = ""
-                                    _liveAssistantResponse.value = ""
-                                    hasSpeechInCurrentUtterance = false
-                                    hasSignalledUtteranceEnd = false
-                                    consecutiveVoicedFrames = 0
-                                    totalVoicedFramesInCurrentUtterance = 0
-                                    synchronized(currentUtteranceAudioStream) { currentUtteranceAudioStream.reset() }
-                                    setConversationState(ConversationState.IDLE)
-                                    processPendingToolCalls(verified = false)
-                                } else {
-                                    if (!hasSignalledUtteranceEnd) {
-                                        hasSignalledUtteranceEnd = true
-                                        detectAndStoreVoiceGender()
-                                        // If screen capture is active, send one fresh snapshot right with the question
-                                        if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
-                                            val snapshot = com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().captureSnapshotJpeg(60)
-                                            if (snapshot != null && snapshot.isNotEmpty()) {
-                                                liveWebSocket?.sendMediaChunk(snapshot)
-                                            }
-                                        }
-                                    }
-                                    setConversationState(ConversationState.THINKING)
-                                    thinkingTimeoutJob?.cancel()
-                                    thinkingTimeoutJob = serviceScope.launch {
-                                        delay(15000)
-                                        if (_conversationState.value == ConversationState.THINKING && (audioPlayer == null || !audioPlayer!!.isPlaying())) {
-                                            Log.i("JarvisService", "Thinking timeout safety; returning to IDLE")
-                                            setConversationState(ConversationState.IDLE)
-                                            lastResponseTimedOut = true
-                                            updateNotification()
-                                            serviceScope.launch { _events.emit("Jarvis did not receive a reply. Check the connection and repeat your request.") }
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Short acoustic pop / ambient noise - return cleanly to IDLE
-                                hasSpeechInCurrentUtterance = false
-                                hasSignalledUtteranceEnd = false
-                                setConversationState(ConversationState.IDLE)
-                            }
-                        }
-                    } else if (_conversationState.value == ConversationState.IDLE) {
-                        _audioLevel.value = 0f
+                    if (amplitude > 0.02f) {
+                        _audioFrequency.value = latestAudioFrequency
                     }
                 }
+            }
+        }).also { voiceProtectionGate = it }
+
+        audioRecorder = AudioRecorder { chunk, amplitude, frequencyData ->
+            if (_isSessionOn.value && chunk.isNotEmpty()) {
+                latestAudioFrequency = frequencyData
+                gate.processAudioChunk(
+                    chunk = chunk,
+                    amplitude = amplitude,
+                    isVadSpeech = AudioRecorder.isUserSpeechActive.value,
+                    isVadAvailable = audioRecorder?.isSileroVadAvailable == true,
+                    nowMs = System.currentTimeMillis(),
+                    isSpeakerActive = isAudioPlaybackActive(),
+                    isHeadsetConnected = headsetAudioRouter?.isHeadsetConnected() == true,
+                    lastPlaybackStartMs = lastPlaybackStartTime,
+                    lastPlaybackEndMs = lastPlaybackEndTime,
+                    lastPlaybackAmplitude = lastPlaybackAmplitude,
+                    ownerGateRequired = isOwnerVoiceGateActive()
+                )
             }
         }.apply {
             setMuted(preferences.isMicMuted)
@@ -3476,8 +3387,7 @@ class JarvisConversationService : Service() {
         lastHandledCommandText = ""
         lastHandledAssistantCommand = ""
         val prefs = (application as? JarvisApp)?.preferences
-        val isLeaseActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 30_000L
-        isCurrentTurnOwnerVoiceVerified = prefs == null || !prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile() || isLeaseActive
+        isCurrentTurnOwnerVoiceVerified = prefs == null || !prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile()
         pendingToolCalls.clear()
         synchronized(currentUtteranceAudioStream) { currentUtteranceAudioStream.reset() }
     }
@@ -3485,6 +3395,7 @@ class JarvisConversationService : Service() {
     private fun sendTypedTurn(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        isCurrentTurnOwnerVoiceVerified = true
         liveWebSocket?.sendClientContent(clean)
         pendingTypedTurnText = clean
         JarvisApp.instance.chatRepository.addTurn(clean, "")
@@ -3512,6 +3423,8 @@ class JarvisConversationService : Service() {
         cancelAllActiveTools()
         com.jarvis.assistant.automation.agent.AgentTaskEngine.resetForSession()
         _isSessionOn.value = false
+        voiceProtectionGate?.reset(closeOpenActivity = true)
+        voiceProtectionGate = null
         finalizeTurn()
 
 

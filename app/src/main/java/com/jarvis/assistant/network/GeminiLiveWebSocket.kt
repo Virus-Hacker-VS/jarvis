@@ -58,7 +58,11 @@ class GeminiLiveWebSocket(
     private var sessionRenewalJob: Job? = null
     private val renewalRequested = AtomicBoolean(false)
     var promptProvider: (() -> String)? = null
+    @Volatile
+    var manualVadEnabled: Boolean = true
+        private set
 
+    fun isManualVadActive(): Boolean = manualVadEnabled
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
 
     fun connect(scope: CoroutineScope) {
@@ -141,6 +145,18 @@ class GeminiLiveWebSocket(
                     }
 
                     if (code == 1008) {
+                        val isRealtimeConfigRejected = manualVadEnabled && (
+                            reason.contains("realtime", ignoreCase = true) ||
+                                reason.contains("activity", ignoreCase = true) ||
+                                reason.contains("unknown name", ignoreCase = true)
+                            )
+                        if (isRealtimeConfigRejected) {
+                            Log.w(TAG, "Model rejected manual VAD setup ($reason). Falling back to automatic VAD with local speaker gate.")
+                            manualVadEnabled = false
+                            listener.onConnectionStateChanged("RECONNECTING...")
+                            initiateConnection()
+                            return
+                        }
                         val isModelError = reason.contains("BidiGenerateContent", ignoreCase = true) ||
                                            reason.contains("not found", ignoreCase = true) ||
                                            reason.contains("not supported", ignoreCase = true)
@@ -235,6 +251,13 @@ class GeminiLiveWebSocket(
                         })
                     }
                 })
+                if (manualVadEnabled) {
+                    put("realtime_input_config", JSONObject().apply {
+                        put("automatic_activity_detection", JSONObject().apply {
+                            put("disabled", true)
+                        })
+                    })
+                }
                 put("tools", JSONArray().put(JSONObject().apply {
                     put("functionDeclarations", JSONArray().apply {
                         // 1. open_app
@@ -1267,11 +1290,44 @@ class GeminiLiveWebSocket(
     }
 
     /**
-     * In Gemini Live BidiGenerateContent, streaming audio via realtimeInput handles turn-taking
-     * natively via server-side neural VAD. Sending empty client_content cancels active generation.
+     * Manual VAD boundary signal: starts a verified user speech activity on Gemini Live.
+     */
+    fun sendActivityStart() {
+        if (!isConnected.get() || !isSetupComplete.get() || !manualVadEnabled) return
+        try {
+            webSocket?.send("{\"realtimeInput\":{\"activityStart\":{}}}")
+            Log.d(TAG, "Sent manual VAD activityStart")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending activityStart: ${e.message}")
+        }
+    }
+
+    /**
+     * Manual VAD boundary signal: ends user speech activity so Gemini generates a response
+     * (or falls back to audioStreamEnd when automatic VAD is active).
+     */
+    fun sendActivityEnd() {
+        if (!isConnected.get() || !isSetupComplete.get()) return
+        try {
+            if (manualVadEnabled) {
+                webSocket?.send("{\"realtimeInput\":{\"activityEnd\":{}}}")
+                Log.d(TAG, "Sent manual VAD activityEnd")
+            } else {
+                webSocket?.send("{\"realtimeInput\":{\"audioStreamEnd\":true}}")
+                Log.d(TAG, "Sent auto-VAD fallback audioStreamEnd")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending activityEnd: ${e.message}")
+        }
+    }
+
+    /**
+     * Signals end of utterance to Gemini Live (delegates to manual activityEnd when enabled).
      */
     fun sendAudioStreamEnd() {
-        // No-op: server-side VAD handles turn completion smoothly
+        if (manualVadEnabled) {
+            sendActivityEnd()
+        }
     }
 
     /**

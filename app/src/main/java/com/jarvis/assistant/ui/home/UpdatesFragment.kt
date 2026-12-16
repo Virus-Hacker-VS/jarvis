@@ -288,6 +288,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("3-Layer Voice Guard v2.2.2", "Manual Gemini VAD • AEC/NS • Strict Speaker Gate", "Added Gemini Live Manual VAD (activityStart/activityEnd), buffered 320ms speaker verification before opening any Gemini stream, and Layer 3 interruption gate so unknown voices never interrupt playback or reach Gemini."),
             FeatureNotice("Package Signing Fix v2.2.1", "Fixed Keystore • Pre-Install Conflict Guard", "Bundled permanent app/debug.keystore across local & CI builds so every update shares one signing certificate. Detects older key mismatches before install, saves the APK safely to Downloads/JARVIS, and guides clean one-time reinstall."),
             FeatureNotice("Core Stack v2.2", "Oboe Native Audio • WorkManager • Silero VAD • LibXposed", "Upgraded sound effects to C++ Oboe low-latency AAudio/OpenSLES, added Doze-safe WorkManager maintenance & scheduled reminders, live Silero VAD speech gating, LibXposed API 102 FLAG_SECURE hook module, plus structured ML Kit OCR extraction & UIAutomator 2.4 scrolling."),
             FeatureNotice("Core Stack Upgrade", "Launcher Removed • Next-Gen AI & Accessibility Engine", "Removed the home launcher completely to focus 100% on pure JARVIS intelligence: Google GenAI SDK, JetBrains Koog, LangChain4j, LangGraph4j, MediaPipe GenAI, LiteRT, ML Kit OCR, OpenCV 5.1, UIAutomator 2.4, LibSU RootService, HiddenApiBypass, Ktor, Room 2.8.5 & ObjectBox Vector DB."),

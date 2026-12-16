@@ -41,6 +41,9 @@ class AudioRecorder(
     private var recordingJob: Job? = null
     private val isRecording = AtomicBoolean(false)
     val isMuted = AtomicBoolean(false)
+    @Volatile
+    var isSileroVadAvailable: Boolean = false
+        private set
 
     @SuppressLint("MissingPermission")
     fun start(scope: CoroutineScope): Boolean {
@@ -69,39 +72,7 @@ class AudioRecorder(
                 return false
             }
 
-            val sessionId = record.audioSessionId
-            if (AcousticEchoCanceler.isAvailable()) {
-                try {
-                    echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
-                        enabled = true
-                    }
-                    Log.i(TAG, "Hardware AcousticEchoCanceler enabled on session $sessionId")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to enable AcousticEchoCanceler: ${e.message}")
-                }
-            }
-
-            if (NoiseSuppressor.isAvailable()) {
-                try {
-                    noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
-                        enabled = true
-                    }
-                    Log.i(TAG, "Hardware NoiseSuppressor enabled on session $sessionId")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to enable NoiseSuppressor: ${e.message}")
-                }
-            }
-
-            if (AutomaticGainControl.isAvailable()) {
-                try {
-                    automaticGainControl = AutomaticGainControl.create(sessionId)?.apply {
-                        enabled = true
-                    }
-                    Log.i(TAG, "Hardware AutomaticGainControl enabled on session $sessionId")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to enable AutomaticGainControl: ${e.message}")
-                }
-            }
+            attachAudioEffects(record.audioSessionId)
 
             record.startRecording()
             audioRecord = record
@@ -119,6 +90,7 @@ class AudioRecorder(
                 val vadSpeechGate = runCatching {
                     VadSpeechGate(com.jarvis.assistant.JarvisApp.instance)
                 }.getOrNull()
+                isSileroVadAvailable = vadSpeechGate?.isAvailable() == true
                 val buffer = ByteArray(CHUNK_SIZE_BYTES)
                 var currentRecord: AudioRecord? = record
                 try {
@@ -186,6 +158,8 @@ class AudioRecorder(
                                     bufferSize
                                 )
                                 if (newRecord.state == AudioRecord.STATE_INITIALIZED) {
+                                    releaseAudioEffects()
+                                    attachAudioEffects(newRecord.audioSessionId)
                                     newRecord.startRecording()
                                     currentRecord = newRecord
                                     audioRecord = newRecord
@@ -201,6 +175,7 @@ class AudioRecorder(
                         }
                     }
                 } finally {
+                    isSileroVadAvailable = false
                     _isUserSpeechActive.value = false
                     try {
                         vadSpeechGate?.close()
@@ -221,18 +196,7 @@ class AudioRecorder(
         isRecording.set(false)
         recordingJob?.cancel()
         recordingJob = null
-
-        try {
-            echoCanceler?.release()
-            noiseSuppressor?.release()
-            automaticGainControl?.release()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error releasing audio effects: ${e.message}")
-        } finally {
-            echoCanceler = null
-            noiseSuppressor = null
-            automaticGainControl = null
-        }
+        releaseAudioEffects()
 
         try {
             audioRecord?.let {
@@ -245,6 +209,47 @@ class AudioRecorder(
             Log.e(TAG, "Error stopping AudioRecord: ${e.message}")
         } finally {
             audioRecord = null
+        }
+    }
+
+    private fun attachAudioEffects(sessionId: Int) {
+        if (AcousticEchoCanceler.isAvailable()) {
+            try {
+                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                Log.i(TAG, "Hardware AcousticEchoCanceler enabled on session $sessionId")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to enable AcousticEchoCanceler: ${e.message}")
+            }
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            try {
+                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                Log.i(TAG, "Hardware NoiseSuppressor enabled on session $sessionId")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to enable NoiseSuppressor: ${e.message}")
+            }
+        }
+        if (AutomaticGainControl.isAvailable()) {
+            try {
+                automaticGainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                Log.i(TAG, "Hardware AutomaticGainControl enabled on session $sessionId")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to enable AutomaticGainControl: ${e.message}")
+            }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        try {
+            echoCanceler?.release()
+            noiseSuppressor?.release()
+            automaticGainControl?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error releasing audio effects: ${e.message}")
+        } finally {
+            echoCanceler = null
+            noiseSuppressor = null
+            automaticGainControl = null
         }
     }
 

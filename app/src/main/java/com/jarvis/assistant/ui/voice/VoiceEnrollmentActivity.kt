@@ -360,15 +360,27 @@ class VoiceEnrollmentActivity : AppCompatActivity() {
                     return@launch
                 }
 
+                val ns = if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
+                    runCatching { android.media.audiofx.NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
+                } else null
+                val aec = if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                    runCatching { android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
+                } else null
+
                 record.startRecording()
                 audioRecord = record
 
                 val chunk = ByteArray(640) // 20ms chunk at 16kHz 16-bit
-                while (isActive) {
-                    val read = record.read(chunk, 0, chunk.size)
-                    if (read > 0) {
-                        onChunk(chunk.copyOf(read))
+                try {
+                    while (isActive) {
+                        val read = record.read(chunk, 0, chunk.size)
+                        if (read > 0) {
+                            onChunk(chunk.copyOf(read))
+                        }
                     }
+                } finally {
+                    runCatching { ns?.release() }
+                    runCatching { aec?.release() }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
