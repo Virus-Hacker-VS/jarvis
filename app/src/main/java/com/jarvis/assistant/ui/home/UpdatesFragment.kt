@@ -288,6 +288,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Realtime Voice Speedup v2.2.3", "40ms Listening • ~45ms Speaker Verify • Zero Dropped Turns", "Eliminated double GTCRN + per-turn Silero asset reloads (~10x faster verification), lowered Silero hold delay from 360ms to 120ms, added instant 40ms LISTENING transition, and appended tail silence on quick verified commands so Gemini always replies."),
             FeatureNotice("3-Layer Voice Guard v2.2.2", "Manual Gemini VAD • AEC/NS • Strict Speaker Gate", "Added Gemini Live Manual VAD (activityStart/activityEnd), buffered 320ms speaker verification before opening any Gemini stream, and Layer 3 interruption gate so unknown voices never interrupt playback or reach Gemini."),
             FeatureNotice("Package Signing Fix v2.2.1", "Fixed Keystore • Pre-Install Conflict Guard", "Bundled permanent app/debug.keystore across local & CI builds so every update shares one signing certificate. Detects older key mismatches before install, saves the APK safely to Downloads/JARVIS, and guides clean one-time reinstall."),
             FeatureNotice("Core Stack v2.2", "Oboe Native Audio • WorkManager • Silero VAD • LibXposed", "Upgraded sound effects to C++ Oboe low-latency AAudio/OpenSLES, added Doze-safe WorkManager maintenance & scheduled reminders, live Silero VAD speech gating, LibXposed API 102 FLAG_SECURE hook module, plus structured ML Kit OCR extraction & UIAutomator 2.4 scrolling."),

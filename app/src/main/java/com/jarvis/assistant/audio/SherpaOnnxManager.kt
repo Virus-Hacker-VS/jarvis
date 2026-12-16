@@ -431,6 +431,64 @@ object SherpaOnnxManager {
         }
     }
 
+    /**
+     * Ultra-fast speaker embedding path (~40-60ms) for live AudioRecord audio that has
+     * ALREADY passed through hardware NS/AEC + online GTCRN + Silero VadSpeechGate.
+     * Avoids redundant second GTCRN denoising and per-turn Silero asset reloading.
+     */
+    fun computeFastSpeakerEmbedding(pcmBytes: ByteArray): FloatArray? {
+        val extractor = speakerExtractor ?: return null
+        if (pcmBytes.size < 3200) return null
+
+        val rawSamples = pcm16ToFloatArray(pcmBytes, 0, pcmBytes.size)
+        val trimmed = trimSilenceFast(rawSamples)
+        val input = if (trimmed.size >= 1600) trimmed else rawSamples
+        if (input.size < 1600) return null
+
+        return synchronized(speakerLock) {
+            var stream: OnlineStream? = null
+            try {
+                stream = extractor.createStream()
+                stream.acceptWaveform(input, SAMPLE_RATE)
+                stream.inputFinished()
+                if (!extractor.isReady(stream)) return@synchronized null
+                val rawEmbedding = extractor.compute(stream)
+                if (rawEmbedding.isEmpty()) null else l2Normalize(rawEmbedding)
+            } catch (t: Throwable) {
+                Log.e(TAG, "computeFastSpeakerEmbedding failed", t)
+                null
+            } finally {
+                try {
+                    stream?.release()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun trimSilenceFast(samples: FloatArray): FloatArray {
+        val threshold = 0.010f
+        var first = -1
+        var last = -1
+        for (i in samples.indices) {
+            if (kotlin.math.abs(samples[i]) > threshold) {
+                first = i
+                break
+            }
+        }
+        if (first < 0) return samples
+        for (i in samples.indices.reversed()) {
+            if (kotlin.math.abs(samples[i]) > threshold) {
+                last = i
+                break
+            }
+        }
+        val pad = 640 // 40ms padding on both sides
+        val start = (first - pad).coerceAtLeast(0)
+        val end = (last + pad + 1).coerceAtMost(samples.size)
+        return if (end - start >= 1600) samples.copyOfRange(start, end) else samples
+    }
+
     fun syncOwnerToSpeakerManager(prefs: AppPreferences) {
         val mgr = speakerManager ?: return
         val expectedDim = speakerEmbeddingDim

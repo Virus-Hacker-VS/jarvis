@@ -213,7 +213,7 @@ class VoiceProtectionGateUnitTest {
 
         assertEquals(1, cb.startEvents.size)
         assertFalse(cb.startEvents.first().first)
-        assertTrue("Buffered onset + verification frames should be flushed", cb.startEvents.first().second >= 16)
+        assertTrue("Buffered onset + verification frames should be flushed", cb.startEvents.first().second >= VoiceProtectionGate.MIN_VERIFY_VOICED_FRAMES)
 
         t = feedSpeechFrames(gate, count = 5, startMs = t, ownerGateRequired = true)
         assertEquals(5, cb.liveChunks.size)
@@ -298,7 +298,7 @@ class VoiceProtectionGateUnitTest {
         var t = feedSpeechFrames(gate, count = 6, startMs = 1000L, ownerGateRequired = false)
         assertEquals(0, cb.pendingVerifyRequests.size)
         assertEquals(1, cb.startEvents.size)
-        assertEquals(3, cb.liveChunks.size)
+        assertEquals(4, cb.liveChunks.size)
 
         feedSilence(gate, t, durationMs = 520L, ownerGateRequired = false)
         assertEquals(1, cb.endEvents.size)

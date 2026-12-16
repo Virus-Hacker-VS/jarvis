@@ -27,8 +27,8 @@ class VadSpeechGate(context: Context) {
             .setSampleRate(SampleRate.SAMPLE_RATE_16K)
             .setFrameSize(FrameSize.FRAME_SIZE_512)
             .setMode(Mode.NORMAL)
-            .setSpeechDurationMs(60)
-            .setSilenceDurationMs(360)
+            .setSpeechDurationMs(35)
+            .setSilenceDurationMs(120)
             .build()
     } catch (t: Throwable) {
         Log.w(TAG, "VadSilero init unavailable: ${t.message}")

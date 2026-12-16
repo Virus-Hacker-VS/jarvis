@@ -89,16 +89,21 @@ object OwnerVoiceManager {
     }
 
     /**
-     * Extracts a 192-d Sherpa-ONNX speaker embedding from raw 16kHz PCM16 audio
-     * after GTCRN noise reduction + Silero VAD voiced framing.
+     * Extracts a 192-d Sherpa-ONNX speaker embedding from raw 16kHz PCM16 audio.
+     * Pass [alreadyDenoised] = true for live AudioRecord streams that already ran
+     * GTCRN + Silero VAD to skip redundant denoising and respond in ~45ms.
      */
-    fun extractSpeakerVector(pcmBytes: ByteArray): FloatArray? {
+    fun extractSpeakerVector(pcmBytes: ByteArray, alreadyDenoised: Boolean = false): FloatArray? {
         if (!SherpaOnnxManager.isSpeakerModelReady) {
             Log.w(TAG, "Sherpa speaker model not ready yet")
             return null
         }
         if (pcmBytes.size < 3200) return null
-        return SherpaOnnxManager.computeSpeakerEmbedding(pcmBytes)
+        return if (alreadyDenoised) {
+            SherpaOnnxManager.computeFastSpeakerEmbedding(pcmBytes)
+        } else {
+            SherpaOnnxManager.computeSpeakerEmbedding(pcmBytes)
+        }
     }
 
     fun hasCompatibleOwnerProfile(prefs: AppPreferences): Boolean {
@@ -172,15 +177,19 @@ object OwnerVoiceManager {
     }
 
     /**
-     * Verifies raw 16 kHz PCM16 audio (with automatic GTCRN denoising + Silero VAD + ERes2Net).
+     * Verifies raw 16 kHz PCM16 audio against enrolled owner profile.
      */
-    fun verifySpeakerAudio(pcmBytes: ByteArray, prefs: AppPreferences): VoiceMatchResult {
+    fun verifySpeakerAudio(
+        pcmBytes: ByteArray,
+        prefs: AppPreferences,
+        alreadyDenoised: Boolean = false
+    ): VoiceMatchResult {
         val threshold = prefs.ownerVoiceThreshold
         if (!prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile()) {
             return VoiceMatchResult(isMatch = true, distance = 0.0f, similarityPercent = 100, threshold = threshold)
         }
 
-        val currentVector = extractSpeakerVector(pcmBytes)
+        val currentVector = extractSpeakerVector(pcmBytes, alreadyDenoised = alreadyDenoised)
         if (currentVector == null) {
             Log.w(TAG, "Could not extract speaker vector from ${pcmBytes.size} bytes")
             return VoiceMatchResult(

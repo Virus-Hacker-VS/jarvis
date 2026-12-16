@@ -1631,14 +1631,18 @@ class JarvisConversationService : Service() {
             override fun onSpeechDetected(startedDuringPlayback: Boolean, requiresSpeakerVerification: Boolean) {
                 lastUserSpeechDetectedTime = System.currentTimeMillis()
                 _audioFrequency.value = latestAudioFrequency
-                if (!startedDuringPlayback && !requiresSpeakerVerification) {
+                if (!startedDuringPlayback) {
                     setConversationState(ConversationState.LISTENING)
                 }
             }
 
             override fun onRequestSpeakerVerification(turnToken: Long, pcmSnapshot: ByteArray) {
                 serviceScope.launch(Dispatchers.Default) {
-                    val match = OwnerVoiceManager.verifySpeakerAudio(pcmSnapshot, preferences)
+                    val match = OwnerVoiceManager.verifySpeakerAudio(
+                        pcmBytes = pcmSnapshot,
+                        prefs = preferences,
+                        alreadyDenoised = true
+                    )
                     voiceProtectionGate?.submitVerificationResult(
                         turnToken = turnToken,
                         match = match,
@@ -1730,6 +1734,9 @@ class JarvisConversationService : Service() {
                     "JarvisService",
                     "Layer 2/3 blocked unknown speaker (speaker='$identifiedSpeaker', dist=${"%.3f".format(distance)}, sim=$similarityPercent%, whileSpeaking=$whileSpeaking)"
                 )
+                if (!whileSpeaking && _conversationState.value == ConversationState.LISTENING) {
+                    setConversationState(ConversationState.IDLE)
+                }
                 processPendingToolCalls(verified = false)
                 val app = application as? JarvisApp
                 app?.chatRepository?.addTurn(
