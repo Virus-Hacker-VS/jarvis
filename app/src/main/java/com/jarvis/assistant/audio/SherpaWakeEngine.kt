@@ -97,6 +97,7 @@ class SherpaWakeEngine(
         if (t != null && Thread.currentThread() !== t) {
             try {
                 t.interrupt()
+                t.join(350L)
             } catch (_: Exception) {
             }
         }

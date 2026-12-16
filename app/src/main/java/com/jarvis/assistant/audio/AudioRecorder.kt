@@ -58,7 +58,7 @@ class AudioRecorder(
         val bufferSize = maxOf(minBufferSize * 4, 32000)
 
         return try {
-            val record = AudioRecord(
+            var record = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 SAMPLE_RATE,
                 CHANNEL_CONFIG,
@@ -67,7 +67,19 @@ class AudioRecorder(
             )
 
             if (record.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord initialization failed")
+                record.release()
+                try { Thread.sleep(180L) } catch (_: InterruptedException) {}
+                record = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    CHANNEL_CONFIG,
+                    AUDIO_FORMAT,
+                    bufferSize
+                )
+            }
+
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                Log.e(TAG, "AudioRecord initialization failed after retry")
                 record.release()
                 return false
             }

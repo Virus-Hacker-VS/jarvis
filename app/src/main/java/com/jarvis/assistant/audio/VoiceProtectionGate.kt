@@ -113,7 +113,7 @@ class VoiceProtectionGate(
             }
 
             if (!isSpeakerActive && amplitude < 0.10f) {
-                ambientNoiseFloor = (ambientNoiseFloor * 0.97f + amplitude * 0.03f).coerceIn(0.015f, 0.10f)
+                ambientNoiseFloor = (ambientNoiseFloor * 0.97f + amplitude * 0.03f).coerceIn(0.015f, 0.055f)
             }
 
             // Maintain pre-speech ring buffer when idle so speech onset is never clipped
@@ -138,7 +138,7 @@ class VoiceProtectionGate(
                     if (phase != Phase.IDLE) {
                         isVadSpeech || amplitude > voiceThreshold
                     } else {
-                        (isVadSpeech && amplitude > 0.018f) || (amplitude > voiceThreshold * 1.15f)
+                        (isVadSpeech && amplitude > 0.004f) || (amplitude > voiceThreshold * 1.15f)
                     }
                 } else {
                     amplitude > voiceThreshold
@@ -332,12 +332,14 @@ class VoiceProtectionGate(
             }
 
             if (match.isMatch) {
-                val buffered = stagedChunks.toList()
+                val buffered = stagedChunks.toMutableList()
                 stagedChunks.clear()
                 fireStartBargeIn = isSpeakerCurrentlyActive || startedDuringPlayback
-                fireStartChunks = buffered
 
                 if (pendingEndAfterVerify) {
+                    // Append brief trailing silence before immediate activityEnd so short utterances
+                    // are cleanly processed by Gemini Live manual VAD.
+                    buffered.add(ByteArray(3840))
                     val voiced = totalVoicedFrames
                     val fullPcm = utteranceStream.toByteArray()
                     resetTurnLocked()
@@ -348,6 +350,7 @@ class VoiceProtectionGate(
                 } else {
                     phase = Phase.STREAMING
                 }
+                fireStartChunks = buffered
             } else if (!match.hasExtractedVector && !pendingEndAfterVerify && verifyAttempts < 2) {
                 // First sample had unclear speech onset while user is still speaking; retry once cleanly.
                 phase = Phase.STAGING

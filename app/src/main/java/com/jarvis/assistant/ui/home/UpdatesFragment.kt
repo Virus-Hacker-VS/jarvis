@@ -288,6 +288,7 @@ class UpdatesFragment : Fragment() {
 
     private fun renderFeatureUpdates() {
         val features = listOf(
+            FeatureNotice("Reliable Listening Fix v2.2.5", "Soft-Voice Silero Detection • Safe Mic Handoff • Vector Fallback", "Fixed calm/soft voice misses after GTCRN+NS (lowered Silero amplitude gate from 0.018f to 0.004f), capped noise-floor ballooning, added speaker-embedding raw fallback + short-turn tail silence, and synchronized wake-to-chat mic release."),
             FeatureNotice("Permanent VAD + Instant Listening v2.2.4", "One-Time Silero Load • Restored 3-Layer Stability", "Restored exact 3-layer voice verification thresholds and timings while keeping the verification Silero VAD model loaded permanently once at startup (no per-turn model reload lag) plus immediate LISTENING UI feedback."),
             FeatureNotice("3-Layer Voice Guard v2.2.2", "Manual Gemini VAD • AEC/NS • Strict Speaker Gate", "Added Gemini Live Manual VAD (activityStart/activityEnd), buffered 320ms speaker verification before opening any Gemini stream, and Layer 3 interruption gate so unknown voices never interrupt playback or reach Gemini."),
             FeatureNotice("Package Signing Fix v2.2.1", "Fixed Keystore • Pre-Install Conflict Guard", "Bundled permanent app/debug.keystore across local & CI builds so every update shares one signing certificate. Detects older key mismatches before install, saves the APK safely to Downloads/JARVIS, and guides clean one-time reinstall."),

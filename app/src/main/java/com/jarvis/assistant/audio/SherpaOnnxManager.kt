@@ -412,7 +412,8 @@ object SherpaOnnxManager {
     }
 
     /**
-     * Computes L2-normalized speaker embedding using GTCRN denoising + Silero VAD + 3DSpeaker ERes2Net.
+     * Computes L2-normalized speaker embedding using GTCRN denoising + Silero VAD + 3DSpeaker ERes2Net,
+     * falling back cleanly to denoised/raw samples if tight VAD segmentation trims short speech.
      */
     fun computeSpeakerEmbedding(pcmBytes: ByteArray): FloatArray? {
         val extractor = speakerExtractor ?: return null
@@ -421,26 +422,36 @@ object SherpaOnnxManager {
         val rawSamples = pcm16ToFloatArray(pcmBytes, 0, pcmBytes.size)
         val denoised = denoiseOffline(rawSamples)
         val voiced = extractVoicedSpeech(denoised)
-        if (voiced.size < SAMPLE_RATE / 5) return null
+
+        val candidates = listOfNotNull(
+            voiced.takeIf { it.size >= SAMPLE_RATE / 5 },
+            denoised.takeIf { it !== voiced && it.size >= SAMPLE_RATE / 8 },
+            rawSamples.takeIf { it !== denoised && it.size >= SAMPLE_RATE / 8 }
+        )
+        if (candidates.isEmpty()) return null
 
         return synchronized(speakerLock) {
-            var stream: OnlineStream? = null
-            try {
-                stream = extractor.createStream()
-                stream.acceptWaveform(voiced, SAMPLE_RATE)
-                stream.inputFinished()
-                if (!extractor.isReady(stream)) return@synchronized null
-                val rawEmbedding = extractor.compute(stream)
-                if (rawEmbedding.isEmpty()) null else l2Normalize(rawEmbedding)
-            } catch (t: Throwable) {
-                Log.e(TAG, "computeSpeakerEmbedding failed", t)
-                null
-            } finally {
+            for (samples in candidates) {
+                var stream: OnlineStream? = null
                 try {
-                    stream?.release()
-                } catch (_: Throwable) {
+                    stream = extractor.createStream()
+                    stream.acceptWaveform(samples, SAMPLE_RATE)
+                    stream.inputFinished()
+                    if (!extractor.isReady(stream)) continue
+                    val rawEmbedding = extractor.compute(stream)
+                    if (rawEmbedding.isNotEmpty()) {
+                        return@synchronized l2Normalize(rawEmbedding)
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "computeSpeakerEmbedding failed", t)
+                } finally {
+                    try {
+                        stream?.release()
+                    } catch (_: Throwable) {
+                    }
                 }
             }
+            null
         }
     }
 

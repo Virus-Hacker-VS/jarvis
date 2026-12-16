@@ -68,7 +68,7 @@ jobs:
 
           {
             echo "Automated build from branch \`${{ github.ref_name }}\`."
-            echo "VersionCode: 163"
+            echo "VersionCode: 164"
             echo "Commit: ${{ github.sha }}"
             echo "UniversalSha256: $UNI_SHA"
             echo "Arm64Sha256: $ARM64_SHA"
@@ -89,8 +89,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.2.4-latest
-          name: JARVIS v2.2.4 (Debug APK + Smart Patch)
+          tag_name: v2.2.5-latest
+          name: JARVIS v2.2.5 (Debug APK + Smart Patch)
           body_path: release_notes.txt
           files: release_assets/*
           prerelease: false

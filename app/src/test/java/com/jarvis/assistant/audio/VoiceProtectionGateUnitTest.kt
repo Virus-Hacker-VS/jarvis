@@ -304,4 +304,34 @@ class VoiceProtectionGateUnitTest {
         assertEquals(1, cb.endEvents.size)
         assertEquals(VoiceProtectionGate.Phase.IDLE, gate.phase)
     }
+
+    @Test
+    fun `calm soft speech confirmed by Silero VAD is never ignored`() {
+        val cb = RecordingCallbacks()
+        val gate = VoiceProtectionGate(cb)
+
+        var t = 1000L
+        t = feedSilence(gate, t, durationMs = 100L, ownerGateRequired = true)
+        // Calm voice after hardware NS + GTCRN often has low RMS (0.008f) while Silero VAD = true
+        t = feedSpeechFrames(gate, count = 16, startMs = t, amplitude = 0.008f, ownerGateRequired = true)
+
+        assertEquals(1, cb.pendingVerifyRequests.size)
+        val (token, _) = cb.pendingVerifyRequests.first()
+        gate.submitVerificationResult(
+            turnToken = token,
+            match = VoiceMatchResult(
+                isMatch = true,
+                distance = 0.44f,
+                similarityPercent = 56,
+                threshold = 0.70f,
+                hasExtractedVector = true,
+                identifiedSpeaker = "owner"
+            ),
+            isSpeakerCurrentlyActive = false
+        )
+
+        assertEquals(1, cb.startEvents.size)
+        feedSilence(gate, t, durationMs = 520L, ownerGateRequired = true)
+        assertEquals(1, cb.endEvents.size)
+    }
 }
